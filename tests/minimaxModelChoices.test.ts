@@ -46,6 +46,13 @@ test('ordinary MiniMax choices are Flash first, then M3, without mutating discov
   assert.equal(input.length, 4)
 })
 
+test('imported M4 remains selectable alongside Flash and on its own with legacy models', () => {
+  const global = choice('minimax/MiniMax-M4')
+  const cn = choice('minimax-cn/MiniMax-M4')
+  assert.deepEqual(ordinaryModelChoices([legacy, global, flash, m3, cn]), [flash, m3, global, cn])
+  assert.deepEqual(ordinaryModelChoices([legacy, cn]), [cn])
+})
+
 test('gateway IDs are preserved and legacy choices remain until a current model is discovered', () => {
   const routes = [
     choice('opencode/minimax-m3'),
