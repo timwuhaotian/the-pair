@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.7] - 2026-12-22
+
+### Fixed
+
+- **Imported MiniMax M4 stays in the model picker (#19).** When an imported agent config advertises MiniMax-M4 alongside M3 or M3.1-Flash, the picker no longer filters the M4 row out. It keeps the Flash-first order and treats an imported M4 as a current model, so legacy rows (M2.7, Text-01) are dropped once M4 is the only current choice. Preset, discovered and hand-added models are untouched.
+
 ## [3.0.6] - 2026-11-26
 
 An accessibility, keyboard and rendering pass over the shell, pickers, dialogs and console.
