@@ -42,6 +42,7 @@ export function isOrdinaryModelChoice(model: ModelChoice): boolean {
   const id = textModelId(model.id)
   return (
     id === undefined ||
+    id === 'minimax-m4' ||
     /^minimax-m3(?::[a-z]+)?$/.test(id) ||
     /^minimax-m3\.1-flash(?:-free|:free)?$/.test(id)
   )
@@ -54,7 +55,8 @@ export function preferMiniMaxFlash<T>(models: T[], modelId: (model: T) => string
     const rank = (model: T): number => {
       const id = textModelId(modelId(model)) ?? ''
       if (/^minimax-m3\.1-flash(?:-free|:free)?$/.test(id)) return 0
-      return /^minimax-m3(?::[a-z]+)?$/.test(id) ? 1 : 2
+      if (/^minimax-m3(?::[a-z]+)?$/.test(id)) return 1
+      return id === 'minimax-m4' ? 2 : 3
     }
     return rank(a) - rank(b)
   })
@@ -67,10 +69,7 @@ export function ordinaryModelChoices<T extends ModelChoice>(models: T[]): T[] {
   const hasCurrentTextChoice = models.some((model) => {
     if (!isImportedChoice(model)) return false
     const id = textModelId(model.id)
-    return (
-      id !== undefined &&
-      (/^minimax-m3(?::[a-z]+)?$/.test(id) || /^minimax-m3\.1-flash(?:-free|:free)?$/.test(id))
-    )
+    return id !== undefined && isOrdinaryModelChoice(model)
   })
   return hasCurrentTextChoice ? ordered.filter(isOrdinaryModelChoice) : ordered
 }
