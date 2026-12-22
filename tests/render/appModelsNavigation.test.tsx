@@ -10,6 +10,9 @@ import { I18nextProvider } from 'react-i18next'
 import { createServer } from 'vite'
 import { assertAbsent } from './assert-dom.ts'
 
+/** CI runners can take seconds per React render; the 1s default flakes there. */
+const RENDER_TIMEOUT = 5000
+
 test('empty model picker opens Models and closes the create Pair dialog', async () => {
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
   mockIPC(
@@ -37,16 +40,21 @@ test('empty model picker opens Models and closes the create Pair dialog', async 
         <App />
       </I18nextProvider>
     )
-    fireEvent.click(await screen.findByTestId('hub-empty-create', {}, { timeout: 5000 }))
-    const dialog = await screen.findByRole('dialog')
-    const guideButton = await within(dialog).findAllByRole('button', {
-      name: i18n.t('pickers.openModels')
-    })
+    fireEvent.click(await screen.findByTestId('hub-empty-create', {}, { timeout: RENDER_TIMEOUT }))
+    const dialog = await screen.findByRole('dialog', {}, { timeout: RENDER_TIMEOUT })
+    const guideButton = await within(dialog).findAllByRole(
+      'button',
+      { name: i18n.t('pickers.openModels') },
+      { timeout: RENDER_TIMEOUT }
+    )
     fireEvent.click(guideButton[0])
-    await waitFor(() => {
-      assert.ok(screen.getByTestId('models-view'))
-      assertAbsent(screen.queryByRole('dialog'))
-    })
+    await waitFor(
+      () => {
+        assert.ok(screen.getByTestId('models-view'))
+        assertAbsent(screen.queryByRole('dialog'))
+      },
+      { timeout: RENDER_TIMEOUT }
+    )
   } finally {
     cleanup()
     globalThis.Audio = originalAudio
