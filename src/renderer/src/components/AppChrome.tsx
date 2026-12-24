@@ -193,7 +193,9 @@ export function AppChrome({
                 ? selectedPair.spec || selectedPair.directory
                 : modelsLoading && totalModelCount === 0
                   ? t('chrome.detectingModels')
-                  : t('chrome.modelsReady', { ready: readyModelCount, total: totalModelCount })}
+                  : totalModelCount === 0
+                    ? t('chrome.noModels')
+                    : t('chrome.modelsReady', { ready: readyModelCount, total: totalModelCount })}
             </p>
           </div>
         </div>
@@ -208,11 +210,13 @@ export function AppChrome({
                 size="sm"
                 onClick={onOpenSettings}
                 icon={<Settings2 size={11} />}
-                aria-label={t('common.models')}
-                title={t('common.models')}
+                aria-label={t('modals.pairDefaults', { name: selectedPair.name })}
+                title={t('modals.pairDefaults', { name: selectedPair.name })}
                 data-testid="chrome-models"
               >
-                <span className="hidden xl:inline">{t('common.models')}</span>
+                <span className="hidden xl:inline">
+                  {t('modals.pairDefaults', { name: selectedPair.name })}
+                </span>
               </GlassButton>
               <GlassButton
                 variant="secondary"

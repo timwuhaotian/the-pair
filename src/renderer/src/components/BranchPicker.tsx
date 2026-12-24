@@ -436,7 +436,7 @@ export function BranchPicker({
                 id={optionIds.get(NONE_KEY)}
                 type="button"
                 role="option"
-                aria-selected={highlightedKey === NONE_KEY}
+                aria-selected={value === undefined}
                 tabIndex={-1}
                 onClick={handleClear}
                 onMouseEnter={() => setActiveKey(NONE_KEY)}
@@ -476,7 +476,7 @@ export function BranchPicker({
                         id={optionIds.get(branch.name)}
                         type="button"
                         role="option"
-                        aria-selected={highlighted}
+                        aria-selected={selected}
                         aria-disabled={disabled || undefined}
                         disabled={disabled}
                         tabIndex={-1}
@@ -533,7 +533,7 @@ export function BranchPicker({
                         id={optionIds.get(branch.name)}
                         type="button"
                         role="option"
-                        aria-selected={highlighted}
+                        aria-selected={selected}
                         aria-disabled={repoState.isDirty || undefined}
                         disabled={repoState.isDirty}
                         tabIndex={-1}

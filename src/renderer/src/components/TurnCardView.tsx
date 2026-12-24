@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { AnimatePresence } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { cn } from '../lib/utils'
 import { isAcceptanceVerdictContent, isAcceptanceRecordContent } from '../lib/acceptance'
 import { MarkdownContent } from './MarkdownContent'
@@ -18,6 +19,22 @@ function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60)
   const rem = seconds % 60
   return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`
+}
+
+const ACTIVITY_TEXT_KEYS: Record<string, string> = {
+  'Working...': 'pair.working',
+  'Agent error': 'errors.agentError',
+  'Agent progress error': 'errors.agentError',
+  'Using tools': 'activity.toolCall'
+}
+
+function activityText(text: string, t: TFunction): string {
+  const trimmed = text.trim()
+  const key = ACTIVITY_TEXT_KEYS[trimmed]
+  if (key) return t(key)
+  if (trimmed === 'Mentor idle') return `${t('common.mentor')} ${t('common.idle')}`
+  if (trimmed === 'Executor idle') return `${t('common.executor')} ${t('common.idle')}`
+  return text
 }
 
 export function TurnCardView({ card }: { card: TurnCard }): React.ReactNode {
@@ -39,7 +56,10 @@ export function TurnCardView({ card }: { card: TurnCard }): React.ReactNode {
   }, [cognitiveEvents, showEarlierSteps])
 
   const hiddenCount = cognitiveEvents.length - visibleEvents.length
-  const currentAction = (card.content || card.activity.detail || card.activity.label || '').trim()
+  const currentAction = activityText(
+    card.content || card.activity.detail || card.activity.label || '',
+    t
+  ).trim()
 
   const isAcceptance = useMemo(() => {
     if (card.role !== 'mentor') return false
@@ -63,7 +83,9 @@ export function TurnCardView({ card }: { card: TurnCard }): React.ReactNode {
     phase === 'thinking'
       ? t('activity.thinking').toLowerCase()
       : phase === 'using_tools'
-        ? (card.activity.detail?.trim() || t('activity.toolCall')).toLowerCase()
+        ? (
+            activityText(card.activity.detail ?? '', t).trim() || t('activity.toolCall')
+          ).toLowerCase()
         : phase === 'responding'
           ? t('activity.output').toLowerCase()
           : phase
@@ -90,8 +112,12 @@ export function TurnCardView({ card }: { card: TurnCard }): React.ReactNode {
       badges={badges}
       accentBorder
       meta={
-        <span className="flex items-center gap-2 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-          {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
+        <span className="flex min-w-0 items-center gap-2 text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+          {metaParts.length > 0 && (
+            <span className="min-w-0 truncate" title={metaParts.join(' · ')}>
+              {metaParts.join(' · ')}
+            </span>
+          )}
           {card.tokenUsage && <TokenChip usage={card.tokenUsage} isLive compact />}
         </span>
       }
@@ -155,7 +181,7 @@ export function TurnCardView({ card }: { card: TurnCard }): React.ReactNode {
         </div>
       )}
 
-      {currentAction.length === 0 && visibleEvents.length === 0 && (
+      {currentAction.length === 0 && visibleEvents.length === 0 && isRunning && (
         <div className="flex items-baseline gap-1.5 text-[12px] text-muted-foreground-faint">
           <span
             aria-hidden

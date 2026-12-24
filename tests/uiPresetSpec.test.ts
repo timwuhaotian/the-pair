@@ -96,3 +96,15 @@ test('templates without a {task} slot never block submission', () => {
   assert.equal(isPresetTaskMissing(smoke, spec), false)
   assert.equal(isPresetTaskMissing(null, ''), false)
 })
+
+test('switching presets keeps a draft the template no longer recognises instead of wiping it', () => {
+  const edited = wrapInPresetTemplate(bugFix, 'Fix the login bug').replace(
+    'Be systematic.',
+    'Be quick.'
+  )
+  assert.equal(extractPresetTask(bugFix, edited), null)
+  const featureSpec = switchPresetTemplate(bugFix, feature, edited)
+  const task = extractPresetTask(feature, featureSpec)
+  assert.ok(task && task.includes('Fix the login bug'), 'the typed task must survive the switch')
+  assert.equal(isPresetTaskMissing(feature, featureSpec), false)
+})

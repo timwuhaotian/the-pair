@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { invoke } from '@tauri-apps/api/core'
 import { Activity, ActivityItem, type ActivityType } from './ActivityItem'
+import { GlassButton } from './ui/GlassButton'
 import { cn } from '../lib/utils'
 import { emptyHint, sectionLabel } from '../lib/ui'
 
@@ -23,6 +24,8 @@ export function RecentActivityPanel({ className }: RecentActivityPanelProps): Re
   const { t } = useTranslation()
   const [activities, setActivities] = useState<Activity[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [reloadToken, setReloadToken] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -39,6 +42,7 @@ export function RecentActivityPanel({ className }: RecentActivityPanelProps): Re
         }>
 
         if (cancelled) return
+        setFailed(false)
         setActivities(
           result.map((a) => ({
             pairId: a.pair_id,
@@ -51,6 +55,7 @@ export function RecentActivityPanel({ className }: RecentActivityPanelProps): Re
         )
       } catch (error) {
         console.warn('[RecentActivityPanel] Failed to load activities:', error)
+        if (!cancelled) setFailed(true)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -62,7 +67,24 @@ export function RecentActivityPanel({ className }: RecentActivityPanelProps): Re
       cancelled = true
       clearInterval(interval)
     }
-  }, [])
+  }, [reloadToken])
+
+  const failureHint = (
+    <div
+      role="alert"
+      className={cn(emptyHint, 'flex items-center justify-between gap-2 text-left')}
+    >
+      <span className="min-w-0 truncate">{t('common.loadFailed')}</span>
+      <GlassButton
+        variant="secondary"
+        size="xs"
+        onClick={() => setReloadToken((token) => token + 1)}
+        data-testid="activity-retry"
+      >
+        {t('common.retry')}
+      </GlassButton>
+    </div>
+  )
 
   return (
     <Wrap className={className}>
@@ -75,9 +97,14 @@ export function RecentActivityPanel({ className }: RecentActivityPanelProps): Re
           <span>{t('common.loading')}</span>
         </div>
       ) : activities.length === 0 ? (
-        <p className={emptyHint}>{t('dashboard.activity.empty')}</p>
+        failed ? (
+          failureHint
+        ) : (
+          <p className={emptyHint}>{t('dashboard.activity.empty')}</p>
+        )
       ) : (
         <div className="flex-1 space-y-0 overflow-y-auto scrollbar-thin pr-1">
+          {failed && failureHint}
           {activities.map((activity) => (
             <ActivityItem key={`${activity.pairId}-${activity.timestamp}`} activity={activity} />
           ))}

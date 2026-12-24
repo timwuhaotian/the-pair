@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { KeyRound, Plus, RefreshCw, ScanSearch, Trash2 } from 'lucide-react'
 import { GlassButton } from './ui/GlassButton'
 import { GlassModal } from './ui/GlassModal'
+import { ConfirmModal } from './ui/ConfirmModal'
 import { Chip } from './ui/Chip'
 import { cn } from '../lib/utils'
 import { emptyHint, fieldInput, fieldLabel, sectionLabel } from '../lib/ui'
@@ -35,7 +36,7 @@ const STATUS_TONES: Record<AccountStatus, 'done' | 'running' | 'error'> = {
 
 export function ModelsView(): React.ReactNode {
   const { t } = useTranslation()
-  const { providers, loaded, load, replace } = useModelStore()
+  const { providers, loaded, loadError, load, replace } = useModelStore()
   const [wizardOpen, setWizardOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
@@ -109,11 +110,31 @@ export function ModelsView(): React.ReactNode {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 scrollbar-thin">
-        {providers.length === 0 ? (
-          <div className="shell-card px-4 py-8 text-center">
-            <p className="text-[13px] text-muted-foreground">{t('models.empty')}</p>
-            <p className="mt-1 text-[12px] text-muted-foreground-faint">{t('models.emptyHint')}</p>
+        {loadError && (
+          <div role="alert" className="shell-card mb-2 flex items-center gap-3 px-4 py-3">
+            <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
+              {t('common.loadFailed')}
+            </p>
+            <GlassButton
+              variant="secondary"
+              size="sm"
+              onClick={() => void refresh()}
+              data-testid="models-load-retry"
+            >
+              <RefreshCw size={13} />
+              {t('common.retry')}
+            </GlassButton>
           </div>
+        )}
+        {providers.length === 0 ? (
+          !loadError && (
+            <div className="shell-card px-4 py-8 text-center">
+              <p className="text-[13px] text-muted-foreground">{t('models.empty')}</p>
+              <p className="mt-1 text-[12px] text-muted-foreground-faint">
+                {t('models.emptyHint')}
+              </p>
+            </div>
+          )
         ) : (
           <ul className="space-y-2">
             {providers.map((provider) => (
@@ -282,6 +303,7 @@ function DeleteAccountButton({
 }): React.ReactNode {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const remove = async (): Promise<void> => {
@@ -302,13 +324,25 @@ function DeleteAccountButton({
         variant="ghost"
         size="xs"
         disabled={busy}
-        onClick={() => void remove()}
+        onClick={() => setConfirming(true)}
         title={t('models.deleteAccount')}
         aria-label={t('models.deleteAccount')}
         data-testid="account-delete"
       >
         <Trash2 size={12} />
       </GlassButton>
+      <ConfirmModal
+        isOpen={confirming}
+        title={t('models.deleteAccountTitle')}
+        message={t('models.deleteAccountBody')}
+        confirmLabel={t('common.confirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          setConfirming(false)
+          void remove()
+        }}
+        onCancel={() => setConfirming(false)}
+      />
       {error && (
         <span role="alert" className="text-[11px] state-error">
           {error}
@@ -364,7 +398,7 @@ function ReplaceKeyModal({
       title={t('models.replaceKeyTitle', { label: account.label })}
       data-testid="replace-key-modal"
     >
-      <div className="space-y-3 px-4 py-4">
+      <div className="space-y-3">
         <p className="text-[12px] text-muted-foreground">
           {t('models.replaceKeyHint', { provider: provider.displayName })}
         </p>
@@ -386,12 +420,7 @@ function ReplaceKeyModal({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <GlassButton
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            data-testid="add-provider-cancel"
-          >
+          <GlassButton variant="ghost" size="sm" onClick={onClose} data-testid="replace-key-cancel">
             {t('common.cancel')}
           </GlassButton>
           <GlassButton
@@ -479,7 +508,7 @@ function AddProviderModal({
       title={t('models.addProviderTitle')}
       data-testid="add-provider-modal"
     >
-      <div className="space-y-3 px-4 py-4">
+      <div className="space-y-3">
         <label className="block">
           <span className={fieldLabel}>{t('models.protocolLabel')}</span>
           <select

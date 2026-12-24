@@ -6,7 +6,7 @@ import { CornerDownLeft } from 'lucide-react'
 import { useReducedMotion } from 'framer-motion'
 import { cn } from '../lib/utils'
 import { activeTint, emptyHint, hoverTint, kbd, sectionLabel, Z } from '../lib/ui'
-import { shouldCloseOnEscape } from './keyboard'
+import { isImeKeyEvent, shouldCloseOnEscape } from './keyboard'
 import type { PaletteAction } from '../lib/paletteActions'
 
 interface CommandPaletteProps {
@@ -165,6 +165,7 @@ export function CommandPalette({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
+    if (isImeKeyEvent(e)) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       moveActive(1)
@@ -213,7 +214,7 @@ export function CommandPalette({
             aria-label={t('palette.placeholder')}
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={hasResults}
+            aria-expanded={isOpen}
             aria-controls={listId}
             aria-activedescendant={hasResults ? optionId(clampedIndex) : undefined}
             data-testid="command-palette-input"

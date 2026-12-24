@@ -118,6 +118,28 @@ test('Palette: arrow keys move the active item before Enter', () => {
   assert.deepEqual(calls, ['activity'])
 })
 
+test('Palette: IME composition never runs a command or moves the highlight', () => {
+  setLocale()
+  const calls: string[] = []
+  renderPalette(makeActions(calls))
+
+  const input = screen.getByTestId('command-palette-input')
+  const first = screen.getByTestId('palette-item-pair.new')
+
+  fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true })
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  assert.deepEqual(calls, [])
+  assert.equal(input.getAttribute('aria-activedescendant'), first.id)
+
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+  assert.deepEqual(calls, [])
+  assert.equal(input.getAttribute('aria-activedescendant'), first.id)
+
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  assert.deepEqual(calls, ['activity'])
+})
+
 test('Palette: the input is a combobox whose active descendant tracks the highlight', () => {
   setLocale()
   renderPalette(makeActions([]))
@@ -149,7 +171,7 @@ test('Palette: the input is a combobox whose active descendant tracks the highli
   assert.ok(header?.textContent === i18n.t('palette.groups.go'))
 
   fireEvent.change(input, { target: { value: 'zzz-nope' } })
-  assert.equal(input.getAttribute('aria-expanded'), 'false')
+  assert.equal(input.getAttribute('aria-expanded'), 'true')
   assert.ok(!input.hasAttribute('aria-activedescendant'), 'no active option without results')
 })
 

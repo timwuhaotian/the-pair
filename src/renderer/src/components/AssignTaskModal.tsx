@@ -13,7 +13,7 @@ import { PresetPicker } from './PresetPicker'
 import { usePresets } from '../lib/usePresets'
 import { getAssignableTaskModels } from '../lib/modelResolution'
 import { stripModelQualifier } from '../lib/providerResolution'
-import { prependFileContext } from '../lib/fileMentions'
+import { composeFinalSpec, type SkillContexts } from '../lib/skillMentions'
 import { isPairBusy } from '../lib/pairStatus'
 import { tauriApi } from '../lib/tauri-api'
 import { cn } from '../lib/utils'
@@ -50,6 +50,7 @@ export function AssignTaskModal({ pair, isOpen, onClose }: AssignTaskModalProps)
     setSpec(restoringSpec?.spec ?? '')
   }
   const [fileContexts, setFileContexts] = useState<Map<string, string>>(new Map())
+  const [skillContexts, setSkillContexts] = useState<SkillContexts>(new Map())
   const [selectedPreset, setSelectedPreset] = useState<PairPreset | null>(null)
   // The preset whose template currently wraps the textarea text (if any).
   const [appliedPreset, setAppliedPreset] = useState<PairPreset | null>(null)
@@ -208,24 +209,32 @@ export function AssignTaskModal({ pair, isOpen, onClose }: AssignTaskModalProps)
   const pairBusy = isPairBusy(pair.status)
   const presetTaskMissing = isPresetTaskMissing(appliedPreset, spec)
 
-  const handleSkillSelect = (skillName: string) => {
-    const insertion = `${t('modals.loadSkill', { name: skillName })} `
-    setSpec((prev) => {
-      if (textareaRef.current) {
-        const start = textareaRef.current.selectionStart
-        return prev.slice(0, start) + insertion + prev.slice(start)
-      }
-      return insertion + prev
+  const handleSkillSelect = (skillName: string, description: string, body: string): void => {
+    setSkillContexts((prev) => {
+      const next = new Map(prev)
+      next.set(skillName, { description, body })
+      return next
     })
+    const start = textareaRef.current?.selectionStart ?? 0
+    const insertion = `${t('modals.loadSkill', { name: `/${skillName}` })} `
+    setSpec((prev) => prev.slice(0, start) + insertion + prev.slice(start))
+    setTimeout(() => {
+      const textarea = textareaRef.current
+      if (!textarea) return
+      const pos = start + insertion.length
+      textarea.focus()
+      textarea.setSelectionRange(pos, pos)
+    }, 0)
   }
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!spec.trim() || pairBusy || presetTaskMissing) return
 
-    const finalSpec = prependFileContext(
+    const finalSpec = composeFinalSpec(
       finalizePresetSpec(selectedPreset, appliedPreset, spec.trim()),
-      fileContexts
+      fileContexts,
+      skillContexts
     )
 
     try {
@@ -250,6 +259,7 @@ export function AssignTaskModal({ pair, isOpen, onClose }: AssignTaskModalProps)
       )
       setSpec('')
       setFileContexts(new Map())
+      setSkillContexts(new Map())
       setRestoringSpec(null)
       setSelectedPreset(null)
       setAppliedPreset(null)
@@ -307,7 +317,7 @@ export function AssignTaskModal({ pair, isOpen, onClose }: AssignTaskModalProps)
             />
           </div>
 
-          <div className="relative flex flex-col gap-1">
+          <div className="flex flex-col gap-1">
             <label htmlFor={specId} className={fieldLabel}>
               {t('onboarding.taskSpec')}
             </label>
@@ -323,19 +333,21 @@ export function AssignTaskModal({ pair, isOpen, onClose }: AssignTaskModalProps)
               data-autofocus
               data-testid="assign-task-spec"
             />
-            <div className="absolute top-[26px] right-2 flex items-center gap-1">
-              <SkillPicker projectDir={pair.directory} onSelect={handleSkillSelect} />
-              <FileMention
-                textareaRef={textareaRef}
-                onChange={setSpec}
-                directory={pair.directory}
-                pairId={pair.id}
-                onFileSelect={handleFileSelect}
-              />
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <p className="text-[10px] leading-snug text-muted-foreground-faint">
+                {t('onboarding.charsHint', { count: spec.length })}
+              </p>
+              <div className="flex items-center gap-1">
+                <SkillPicker projectDir={pair.directory} onSelect={handleSkillSelect} />
+                <FileMention
+                  textareaRef={textareaRef}
+                  onChange={setSpec}
+                  directory={pair.directory}
+                  pairId={pair.id}
+                  onFileSelect={handleFileSelect}
+                />
+              </div>
             </div>
-            <p className="text-[10px] text-muted-foreground-faint">
-              {t('onboarding.charsHint', { count: spec.length })}
-            </p>
           </div>
 
           {!isRestoring && pairRepoCheck?.isGitRepo && (

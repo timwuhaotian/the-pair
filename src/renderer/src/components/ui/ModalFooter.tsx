@@ -16,7 +16,7 @@ export function ModalFooter({ children, start, className }: ModalFooterProps): R
   return (
     <div
       className={cn(
-        'mt-3 flex shrink-0 items-center gap-2 border-t border-border pt-3',
+        'bg-surface-raised -mx-5 -mb-5 mt-3 flex shrink-0 items-center gap-2 rounded-b-[calc(var(--radius)+6px)] border-t border-border px-5 pt-3 pb-5',
         start ? 'justify-between' : 'justify-end',
         className
       )}

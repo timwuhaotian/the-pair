@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useReducedMotion } from 'framer-motion'
 import { cn } from '../lib/utils'
 import { GlassButton } from './ui/GlassButton'
+import { STICK_TO_BOTTOM_THRESHOLD_PX } from './consoleView'
 
 interface ScrollToBottomButtonProps {
   scrollRef: React.RefObject<HTMLDivElement | null>
@@ -15,7 +16,7 @@ interface ScrollToBottomButtonProps {
 export function ScrollToBottomButton({
   scrollRef,
   dependency,
-  threshold = 160,
+  threshold = STICK_TO_BOTTOM_THRESHOLD_PX,
   className
 }: ScrollToBottomButtonProps): React.ReactNode {
   const { t } = useTranslation()

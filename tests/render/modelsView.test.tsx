@@ -13,6 +13,7 @@ import { I18nextProvider } from 'react-i18next'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n from '../../src/renderer/src/i18n.ts'
 import { ModelsView } from '../../src/renderer/src/components/ModelsView.tsx'
+import { useModelStore } from '../../src/renderer/src/store/useModelStore.ts'
 import { registry } from './mock-ipc.ts'
 
 function renderView(): void {
@@ -39,7 +40,7 @@ test('lists every provider with its endpoint, accounts and models', async () => 
   assert.match(anthropic.textContent ?? '', /Anthropic/)
   assert.match(anthropic.textContent ?? '', /https:\/\/api\.anthropic\.com/)
   assert.match(anthropic.textContent ?? '', /1\/1 accounts/)
-  assert.match(anthropic.textContent ?? '', /1 models/)
+  assert.match(anthropic.textContent ?? '', /1 model$/)
 
   const openai = screen.getByTestId('provider-card-openai-1')
   assert.match(openai.textContent ?? '', /No credential/)
@@ -277,9 +278,145 @@ test('a delete the backend refuses is reported instead of swallowed', async () =
     await waitFor(() => assert.ok(screen.getByTestId('provider-card-anthropic-1')))
     fireEvent.click(screen.getByTestId('provider-card-anthropic-1').querySelector('button')!)
     fireEvent.click(screen.getAllByTestId('account-delete')[0])
+    fireEvent.click(await waitFor(() => screen.getByTestId('confirm-modal-confirm')))
 
     await waitFor(() => assert.match(screen.getByTestId('models-view').textContent ?? '', /locked/))
   } finally {
     window.__TAURI_INTERNALS__.invoke = realInvoke
   }
+})
+
+test('deleting an account asks first and a cancelled confirm deletes nothing', async () => {
+  renderView()
+  await waitFor(() => assert.ok(screen.getByTestId('provider-card-anthropic-1')))
+  fireEvent.click(screen.getByTestId('provider-card-anthropic-1').querySelector('button')!)
+  fireEvent.click(screen.getAllByTestId('account-delete')[0])
+
+  fireEvent.click(await waitFor(() => screen.getByTestId('confirm-modal-cancel')))
+  assert.ok(
+    !registry.calls.some((call) => call.cmd === 'accounts_delete_account'),
+    'a cancelled confirm must not reach the backend'
+  )
+
+  fireEvent.click(screen.getAllByTestId('account-delete')[0])
+  fireEvent.click(await waitFor(() => screen.getByTestId('confirm-modal-confirm')))
+  await waitFor(() =>
+    assert.ok(registry.calls.some((call) => call.cmd === 'accounts_delete_account'))
+  )
+})
+
+test('the replace-key modal cancels under its own test id', async () => {
+  renderView()
+  await waitFor(() => assert.ok(screen.getByTestId('provider-card-anthropic-1')))
+  fireEvent.click(screen.getByTestId('provider-card-anthropic-1').querySelector('button')!)
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('models.replaceKey') }))
+
+  await waitFor(() => assert.ok(screen.getByTestId('replace-key-modal')))
+  assert.ok(screen.getByTestId('replace-key-cancel'))
+  assert.ok(
+    !screen.queryByTestId('add-provider-cancel'),
+    'the add-provider test id must not be reused here'
+  )
+})
+
+test('a key-only sign-in refuses to launch without a key', async () => {
+  renderView()
+  await waitFor(() => assert.ok(screen.getByTestId('models-sign-in')))
+  fireEvent.click(screen.getByTestId('models-sign-in'))
+  await waitFor(() => assert.ok(screen.getByTestId('sign-in-muse')))
+
+  fireEvent.click(screen.getByTestId('sign-in-muse'))
+  assert.ok(
+    !registry.calls.some((call) => call.cmd === 'accounts_launch_oauth'),
+    'no session is launched without a key'
+  )
+  assert.equal(screen.getByRole('alert').textContent, i18n.t('models.keyRequired'))
+
+  fireEvent.change(screen.getByTestId('sign-in-key'), { target: { value: 'sk-muse-1' } })
+  fireEvent.click(screen.getByTestId('sign-in-muse'))
+  await waitFor(() => {
+    const launch = registry.calls.find((call) => call.cmd === 'accounts_launch_oauth')
+    assert.ok(launch, 'launch was invoked with the key')
+    assert.deepEqual(launch.args, { service: 'muse', apiKey: 'sk-muse-1' })
+  })
+})
+
+test('a browser-capable service signs in without a key', async () => {
+  renderView()
+  await waitFor(() => assert.ok(screen.getByTestId('models-sign-in')))
+  fireEvent.click(screen.getByTestId('models-sign-in'))
+  await waitFor(() => assert.ok(screen.getByTestId('sign-in-commandcode')))
+
+  fireEvent.click(screen.getByTestId('sign-in-commandcode'))
+  await waitFor(() => {
+    const launch = registry.calls.find((call) => call.cmd === 'accounts_launch_oauth')
+    assert.ok(launch, 'the browser flow launches keyless')
+    assert.deepEqual(launch.args, { service: 'commandcode', apiKey: '' })
+  })
+})
+
+test('a second click while a launch is in flight starts no second session', async () => {
+  renderView()
+  await waitFor(() => assert.ok(screen.getByTestId('models-sign-in')))
+  fireEvent.click(screen.getByTestId('models-sign-in'))
+  await waitFor(() => assert.ok(screen.getByTestId('sign-in-chatgpt')))
+
+  fireEvent.click(screen.getByTestId('sign-in-chatgpt'))
+  fireEvent.click(screen.getByTestId('sign-in-chatgpt'))
+  await waitFor(() => assert.ok(screen.getAllByText('Waiting').length >= 2))
+  fireEvent.click(screen.getByTestId('sign-in-chatgpt'))
+
+  const launches = registry.calls.filter((call) => call.cmd === 'accounts_launch_oauth')
+  assert.equal(launches.length, 1, 'only one session may be in flight')
+})
+
+test('a failed registry load shows a retry row instead of the empty state', async () => {
+  const realInvoke = window.__TAURI_INTERNALS__.invoke
+  window.__TAURI_INTERNALS__.invoke = async (cmd: string, args?: unknown) => {
+    if (cmd === 'accounts_list') throw new Error('credentials.json is unreadable')
+    return realInvoke(cmd, args)
+  }
+  try {
+    useModelStore.setState({ providers: [], loaded: false, loadError: false })
+    renderView()
+    const retry = await waitFor(() => screen.getByTestId('models-load-retry'))
+    assert.ok(!screen.queryByTestId('provider-card-anthropic-1'), 'nothing to list')
+    assert.ok(
+      !screen.queryByText(i18n.t('models.empty')),
+      'the empty state must not mask the failure'
+    )
+
+    window.__TAURI_INTERNALS__.invoke = realInvoke
+    fireEvent.click(retry)
+    await waitFor(() => assert.ok(screen.getByTestId('provider-card-anthropic-1')))
+    assert.ok(!screen.queryByTestId('models-load-retry'), 'a good load clears the error')
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = realInvoke
+  }
+})
+
+test('cancelling the wizard drops the scan; reopening rescans', async () => {
+  renderView()
+  await waitFor(() => assert.ok(screen.getByTestId('models-scan')))
+  fireEvent.click(screen.getByTestId('models-scan'))
+  await waitFor(() => assert.ok(screen.getByTestId('import-row-kimi')))
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
+  assert.ok(!screen.queryByTestId('import-row-kimi'))
+
+  fireEvent.click(screen.getByTestId('models-scan'))
+  await waitFor(() => assert.ok(screen.getByTestId('import-row-kimi')))
+  await waitFor(() =>
+    assert.equal(
+      registry.calls.filter((call) => call.cmd === 'accounts_scan').length,
+      2,
+      'reopening runs a fresh scan'
+    )
+  )
+
+  fireEvent.click(screen.getByTestId('modal-close'))
+  fireEvent.click(screen.getByTestId('models-scan'))
+  await waitFor(() => assert.ok(screen.getByTestId('import-row-kimi')))
+  await waitFor(() =>
+    assert.equal(registry.calls.filter((call) => call.cmd === 'accounts_scan').length, 3)
+  )
 })

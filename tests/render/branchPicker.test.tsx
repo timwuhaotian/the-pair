@@ -44,7 +44,7 @@ function daysAgo(days: number): number {
   return Math.floor(Date.now() / 1000) - days * DAY
 }
 
-/** Local branch plus one remote branch per relative-date bucket. */
+/** Local branch plus remote branches covering the relative-date buckets. */
 function repoWithRemoteDates(): MockRepoState {
   return {
     isGitRepo: true,
@@ -62,6 +62,7 @@ function repoWithRemoteDates(): MockRepoState {
       { name: 'origin/today', isLocal: false, isRemote: true, lastCommitDate: daysAgo(0) },
       { name: 'origin/yesterday', isLocal: false, isRemote: true, lastCommitDate: daysAgo(1) },
       { name: 'origin/days', isLocal: false, isRemote: true, lastCommitDate: daysAgo(3) },
+      { name: 'origin/lastWeek', isLocal: false, isRemote: true, lastCommitDate: daysAgo(7) },
       { name: 'origin/weeks', isLocal: false, isRemote: true, lastCommitDate: daysAgo(14) },
       { name: 'origin/old', isLocal: false, isRemote: true, lastCommitDate: daysAgo(60) }
     ]
@@ -128,7 +129,7 @@ test('BranchPicker: groups the branches and marks the current one', async () => 
   // The current branch carries a chip.
   assert.ok(screen.getByText('current'))
   // Every remote branch without a local checkout announces the tracking branch it creates.
-  assert.equal(screen.getAllByText('→ Will create local tracking branch').length, 5)
+  assert.equal(screen.getAllByText('→ Will create local tracking branch').length, 6)
 })
 
 test('BranchPicker: filters the list and clears the filter again', async () => {
@@ -192,6 +193,7 @@ test('BranchPicker: renders the relative commit dates of remote branches', async
   await screen.findByText('Today')
   assert.ok(screen.getByText('Yesterday'))
   assert.ok(screen.getByText('3 days ago'))
+  assert.ok(screen.getByText('1 week ago'))
   assert.ok(screen.getByText('2 weeks ago'))
   // Anything older than a month falls back to the absolute date.
   assert.ok(screen.getByText(new Date(daysAgo(60) * 1000).toLocaleDateString()))
@@ -221,7 +223,16 @@ test('BranchPicker: arrows, Home and End move the highlight; Enter picks it and 
   fireEvent.keyDown(input, { key: 'ArrowDown' })
   fireEvent.keyDown(input, { key: 'ArrowDown' })
   const highlighted = screen.getByRole('option', { name: /origin\/today/ })
-  assert.equal(highlighted.getAttribute('aria-selected'), 'true')
+  assert.equal(
+    highlighted.getAttribute('aria-selected'),
+    'false',
+    'the keyboard highlight must not report itself as the selection'
+  )
+  assert.equal(
+    screen.getByRole('option', { name: /no branch/ }).getAttribute('aria-selected'),
+    'true',
+    'aria-selected must mark the actual chosen value'
+  )
   assert.equal(highlighted.getAttribute('tabindex'), '-1')
 
   fireEvent.keyDown(input, { key: 'Enter' })
@@ -242,6 +253,27 @@ test('BranchPicker: arrows skip branches a dirty tree cannot switch to', async (
   assert.equal(
     input.getAttribute('aria-activedescendant'),
     screen.getByRole('option', { name: /main/ }).id
+  )
+})
+
+test('BranchPicker: aria-selected marks the chosen branch across highlights', async () => {
+  setLocale()
+  state.repo = repoWithRemoteDates()
+  render(wrap(<BranchPicker directory="/repo" value="main" onChange={() => undefined} />))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'main' }))
+  const input = await screen.findByRole('combobox', { name: 'Filter branches...' })
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+  assert.equal(screen.getByRole('option', { name: /main/ }).getAttribute('aria-selected'), 'true')
+  assert.equal(
+    screen.getByRole('option', { name: /no branch/ }).getAttribute('aria-selected'),
+    'false'
+  )
+  assert.equal(
+    screen.getByRole('option', { name: /origin\/old/ }).getAttribute('aria-selected'),
+    'false'
   )
 })
 

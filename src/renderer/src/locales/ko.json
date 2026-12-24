@@ -10,6 +10,7 @@
   },
   "common": {
     "cancel": "취소",
+    "confirm": "확인",
     "close": "닫기",
     "delete": "삭제",
     "save": "저장",
@@ -17,6 +18,7 @@
     "saving": "저장 중...",
     "deleting": "삭제 중...",
     "loading": "로딩 중...",
+    "loadFailed": "불러오지 못했습니다",
     "refresh": "새로 고침",
     "turn": "턴",
     "idle": "대기 중",
@@ -64,13 +66,12 @@
     "switchToDark": "다크 모드로 전환",
     "switchToLight": "라이트 모드로 전환",
     "switchLanguage": "언어 전환",
-    "language": "언어"
+    "language": "언어",
+    "noModels": "설정된 모델이 없습니다"
   },
   "dashboard": {
     "title": "페어 컨테이너",
     "description": "각 페어는 작업 공간, 기본 설정, 작업 기록을 유지합니다. 작업을 계속하거나 새 작업을 대기열에 추가하거나, 멘토와 실행기 기본값을 교체할 수 있습니다.",
-    "run": "실행 {{count}}",
-    "archived": "{{count}}개 보관됨",
     "readyForNewTask": "새 작업 준비 완료",
     "delete": "삭제",
     "deleting": "삭제 중...",
@@ -86,7 +87,7 @@
       "active": "활성",
       "paused": "일시 중지됨",
       "ready": "준비됨",
-      "completed": "완료됨"
+      "completed": "완료"
     },
     "card": {
       "turns": "턴",
@@ -147,11 +148,7 @@
     "checkingHealth": "공급자 상태 확인 중...",
     "checkingDesc": "설치된 공급자와 사용 가능한 모델을 스캔 중입니다.",
     "allReady": "모든 시스템 준비 완료",
-    "allReadyDesc": "{{providers}}에서 {{count}}개의 모델을 사용할 수 있습니다.",
-    "allReadyDesc_plural": "{{providers}}에서 {{count}}개의 모델을 사용할 수 있습니다.",
     "partialConfig": "부분 설정",
-    "partialConfigDesc": "{{count}}개의 모델이 준비되었습니다. 일부 공급자의 주의가 필요합니다.",
-    "partialConfigDesc_plural": "{{count}}개의 모델이 준비되었습니다. 일부 공급자의 주의가 필요합니다.",
     "noProviders": "구성된 공급자가 없습니다",
     "noProvidersDesc": "지원되는 공급자를 최소 하나 설치하거나 로그인하십시오.",
     "openConfig": "설정 열기",
@@ -178,7 +175,7 @@
     "title": "검토할 계획이 준비됨",
     "description": "멘토가 계획을 완료했습니다. 승인하면 실행자가 시작하고, 수정이 필요하면 메모와 함께 돌려보내세요.",
     "approve": "승인 후 시작",
-    "reject": "되돌리기",
+    "reject": "메모와 함께 되돌리기…",
     "sendBack": "멘토에게 되돌리기",
     "feedbackPlaceholder": "멘토가 무엇을 바꿔야 하나요? (선택)",
     "approvedMessage": "계획을 승인했습니다 — 실행자를 시작합니다.",
@@ -290,8 +287,10 @@
     "notGitRepo": "git 저장소가 아닙니다 — worktree를 사용할 수 없습니다",
     "today": "오늘",
     "yesterday": "어제",
-    "daysAgo": "{{count}}일 전",
-    "weeksAgo": "{{count}}주 전",
+    "daysAgo_one": "{{count}}일 전",
+    "daysAgo_other": "{{count}}일 전",
+    "weeksAgo_one": "{{count}}주 전",
+    "weeksAgo_other": "{{count}}주 전",
     "baseBranch": "기준 브랜치(기본값은 현재 브랜치)",
     "fromCurrentBranch": "현재 브랜치에서",
     "clearFilter": "필터 지우기",
@@ -308,8 +307,6 @@
     "fullAuto": "풀 자동",
     "pauseReason": "일시 중지 이유",
     "latestAcceptance": "최근 승인",
-    "failedChecks": "{{count}}개 검사 실패",
-    "failedChecks_plural": "{{count}}개 검사 실패",
     "acceptanceRisk": "위험·{{risk}}",
     "acceptanceFailedChecks": "실패·{{count}}",
     "verdictError": "판정 오류",
@@ -370,6 +367,7 @@
   },
   "console": {
     "all": "전체",
+    "emptyFiltered": "이 필터와 일치하는 메시지가 없습니다.",
     "missionSpecs": "작업",
     "acceptance": "승인",
     "collapse": "접기",
@@ -437,6 +435,7 @@
     "moreFiles_other": "파일 {{count}}개 더…",
     "you": "나",
     "iteration": "반복 {{value}}",
+    "iterUnit": "반복 {{count}}",
     "messageType": {
       "plan": "계획",
       "result": "결과",
@@ -509,7 +508,14 @@
     "output": "출력",
     "lastActivityAgo": "마지막 활동 {{time}} 전",
     "subtitle": "모든 페어의 실시간 상태와 최근 이벤트.",
-    "attentionHint": "{{count}}개의 페어가 사람의 판단이 필요합니다 — 위에서 선택하세요."
+    "attentionHint_one": "{{count}}개의 페어가 사람의 판단이 필요합니다 — 위에서 선택하세요.",
+    "attentionHint_other": "{{count}}개의 페어가 사람의 판단이 필요합니다 — 위에서 선택하세요.",
+    "time": {
+      "justNow": "방금",
+      "minutesAgo": "{{count}}분 전",
+      "hoursAgo": "{{count}}시간 전",
+      "daysAgo": "{{count}}일 전"
+    }
   },
   "errors": {
     "executionError": "실행 오류",
@@ -525,7 +531,6 @@
     "viewDetails": "오류 세부 정보 보기",
     "retrying": "재시도 중...",
     "retry": "턴 재시도",
-    "discard": "포기하고 새 작업",
     "errorTip": "팁: 이 오류가 계속 발생하면 작업을 더 작은 단계로 나누거나 수정된 파일 패널에서 의도하지 않은 변경사항을 확인하십시오.",
     "iterations": "반복 횟수",
     "iterationsAdaptive": "반복 횟수 (적응형)",
@@ -602,7 +607,8 @@
     "Paused": "일시 중지됨",
     "Awaiting Human Review": "사람 검토 대기 중",
     "Error": "오류",
-    "Finished": "완료"
+    "Finished": "완료",
+    "stalledLabel": "중단됨"
   },
   "quickActions": {
     "create": "새 페어"
@@ -614,8 +620,11 @@
     "activity": "활동",
     "models": "모델",
     "insights": "인사이트",
+    "badgeRunning_one": "{{count}}개 실행 중",
     "badgeRunning_other": "{{count}}개 실행 중",
+    "badgeAttention_one": "{{count}}개 확인 필요",
     "badgeAttention_other": "{{count}}개 확인 필요",
+    "badgeCredentials_one": "자격 증명이 필요한 엔드포인트 {{count}}개",
     "badgeCredentials_other": "자격 증명이 필요한 엔드포인트 {{count}}개"
   },
   "hub": {
@@ -630,7 +639,9 @@
   },
   "recovery": {
     "title": "복원된 세션",
-    "description": "복원된 페어 {{count}}개가 사람의 판단이 필요합니다 — 선택해 계속하세요."
+    "description_one": "복원된 페어 {{count}}개가 사람의 판단이 필요합니다 — 선택해 계속하세요.",
+    "description_other": "복원된 페어 {{count}}개가 사람의 판단이 필요합니다 — 선택해 계속하세요.",
+    "more": "{{count}}개 더"
   },
   "palette": {
     "title": "명령 팔레트",
@@ -670,12 +681,15 @@
     "emptyHint": "이 Mac의 다른 코딩 agent를 스캔하거나 직접 추가하세요.",
     "noAccount": "자격 증명 없음",
     "accountCount": "계정 {{ready}}/{{total}}",
-    "modelCount": "모델 {{count}}개",
+    "modelCount_one": "모델 {{count}}개",
+    "modelCount_other": "모델 {{count}}개",
     "accounts": "계정",
     "noAccounts": "이 엔드포인트에 계정이 아직 없습니다.",
     "models": "모델",
     "replaceKey": "키 교체",
     "deleteAccount": "계정 삭제",
+    "deleteAccountTitle": "이 계정을 제거할까요?",
+    "deleteAccountBody": "저장된 자격 증명이 삭제되며 다시 사용하려면 재입력해야 합니다.",
     "accountKind": {
       "apiKey": "API 키",
       "chatgptOauth": "ChatGPT",

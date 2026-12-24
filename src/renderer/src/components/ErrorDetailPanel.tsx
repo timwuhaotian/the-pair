@@ -1,19 +1,17 @@
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, RotateCcw, Trash2, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, RotateCcw, Loader2 } from 'lucide-react'
 import { GlassButton } from './ui/GlassButton'
 
 interface ErrorDetailPanelProps {
   error: string | null
   onRetry?: () => void
-  onDiscard?: () => void
   isRetrying?: boolean
 }
 
 export function ErrorDetailPanel({
   error,
   onRetry,
-  onDiscard,
   isRetrying = false
 }: ErrorDetailPanelProps): React.ReactNode {
   const { t } = useTranslation()
@@ -93,11 +91,6 @@ export function ErrorDetailPanel({
             }
           >
             {isRetrying ? t('errors.retrying') : t('errors.retry')}
-          </GlassButton>
-        )}
-        {onDiscard && (
-          <GlassButton variant="ghost" size="sm" onClick={onDiscard} icon={<Trash2 size={11} />}>
-            {t('errors.discard')}
           </GlassButton>
         )}
       </div>

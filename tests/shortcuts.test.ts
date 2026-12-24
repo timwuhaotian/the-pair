@@ -149,6 +149,45 @@ describe('formatShortcutLabel', () => {
   })
 })
 
+const isMacPlatform = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+
+describe('formatShortcutParts modifier tokens', () => {
+  const make = (key: string, modifiers: string[]): ShortcutDef => ({
+    key,
+    modifiers,
+    handler: () => {},
+    description: 'test'
+  })
+
+  it('gives ctrl its own platform token instead of the command token', () => {
+    if (isMacPlatform) {
+      assert.deepStrictEqual(formatShortcutParts(make('b', ['ctrl'])), ['\u2303', 'B'])
+      assert.deepStrictEqual(formatShortcutParts(make('b', ['meta', 'ctrl'])), [
+        '\u2318',
+        '\u2303',
+        'B'
+      ])
+    } else {
+      assert.deepStrictEqual(formatShortcutParts(make('b', ['ctrl'])), ['Ctrl', 'B'])
+    }
+  })
+
+  it('dedupes repeated tokens (meta+ctrl collapses off-mac)', () => {
+    if (isMacPlatform) {
+      assert.deepStrictEqual(formatShortcutParts(make('b', ['meta', 'ctrl', 'meta'])), [
+        '\u2318',
+        '\u2303',
+        'B'
+      ])
+    } else {
+      assert.deepStrictEqual(formatShortcutParts(make('b', ['meta', 'ctrl'])), ['Ctrl', 'B'])
+      assert.deepStrictEqual(formatShortcutParts(make('b', ['ctrl', 'ctrl'])), ['Ctrl', 'B'])
+    }
+    const chord = formatShortcutParts(make('b', ['meta', 'ctrl']))
+    assert.strictEqual(new Set(chord).size, chord.length)
+  })
+})
+
 describe('isInputFocused', () => {
   it('returns true for INPUT element', () => {
     assert.strictEqual(isInputFocused({ target: { tagName: 'INPUT' } } as KeyboardEvent), true)

@@ -3,7 +3,7 @@ import i18n from '../../src/renderer/src/i18n.ts'
 import React, { useState } from 'react'
 import assert from 'node:assert/strict'
 import test, { afterEach } from 'node:test'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within, act } from '@testing-library/react'
 import { assertAbsent } from './assert-dom.ts'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { ModelPicker } from '../../src/renderer/src/components/ModelPicker.tsx'
@@ -261,7 +261,12 @@ test('the model list is a combobox: arrows, Home and End move the highlight and 
   fireEvent.keyDown(input, { key: 'End' })
   const last = options[options.length - 1]
   assert.equal(input.getAttribute('aria-activedescendant'), last.id)
-  assert.equal(last.getAttribute('aria-selected'), 'true')
+  assert.equal(last.getAttribute('aria-selected'), 'false', 'the highlight is not the selection')
+  assert.equal(
+    options.find((option) => option.title === 'GPT-5')?.getAttribute('aria-selected'),
+    'true',
+    'aria-selected marks the model in use'
+  )
   fireEvent.keyDown(input, { key: 'Home' })
   assert.equal(input.getAttribute('aria-activedescendant'), options[0].id)
   fireEvent.keyDown(input, { key: 'ArrowDown' })
@@ -275,6 +280,23 @@ test('the model list is a combobox: arrows, Home and End move the highlight and 
   assert.deepEqual(changes, ['gpt-5-mini'])
   assert.ok(!screen.queryByRole('listbox'), 'list closed')
   assert.ok(document.activeElement === trigger, 'focus is back on the trigger')
+})
+
+test('an empty result set keeps the listbox rendered and the popup expanded', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  render(<Harness initial="gpt-5" onChange={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: /GPT-5/ }))
+  const input = screen.getByRole('combobox', { name: i18n.t('pickers.searchModels') })
+  assert.equal(input.getAttribute('aria-expanded'), 'true')
+
+  fireEvent.change(input, { target: { value: 'zzz-nope' } })
+  act(() => {
+    t.mock.timers.tick(100)
+  })
+  const listbox = screen.getByRole('listbox')
+  assert.equal(within(listbox).queryAllByRole('option').length, 0)
+  assert.equal(input.getAttribute('aria-controls'), listbox.id, 'aria-controls stays valid')
+  assert.equal(input.getAttribute('aria-expanded'), 'true', 'the popup is open, not filtered out')
 })
 
 test('Escape in the model list closes it and refocuses the trigger', () => {

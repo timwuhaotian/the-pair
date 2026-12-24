@@ -28,6 +28,7 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
   const [key, setKey] = useState('')
   const [session, setSession] = useState<string | null>(null)
   const [status, setStatus] = useState<OAuthStatusView | null>(null)
+  const [launching, setLaunching] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const poll = useRef<number | null>(null)
 
@@ -44,6 +45,7 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
     setKey('')
     setSession(null)
     setStatus(null)
+    setLaunching(null)
     setError(null)
   }
 
@@ -118,9 +120,14 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
   )
 
   const start = async (service: LoginServiceView): Promise<void> => {
+    if (service.needsKey && !service.needsBrowser && key.trim().length === 0) {
+      setError(t('models.keyRequired'))
+      return
+    }
     setError(null)
     setStatus(null)
     setActive(service.id)
+    setLaunching(service.id)
     try {
       const sessionId = await window.api.models.launchOAuth(
         service.id,
@@ -132,6 +139,8 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
     } catch (cause) {
       setError(String(cause))
       setActive(null)
+    } finally {
+      setLaunching(null)
     }
   }
 
@@ -159,7 +168,7 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
       dismissible={!waiting}
       data-testid="sign-in-modal"
     >
-      <div className="space-y-3 px-4 py-4">
+      <div className="space-y-3">
         <p className="text-[12px] text-muted-foreground">{t('models.signInIntro')}</p>
         {error && (
           <p role="alert" className={cn(errorCallout, 'text-[12px]')}>
@@ -191,7 +200,9 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
               <GlassButton
                 variant={active === service.id ? 'secondary' : 'primary'}
                 size="sm"
-                disabled={active !== null && active !== service.id}
+                disabled={
+                  active !== null && (active !== service.id || launching !== null || waiting)
+                }
                 onClick={() => void start(service)}
                 data-testid={`sign-in-${service.id}`}
               >
@@ -244,7 +255,7 @@ export function SignInModal({ isOpen, onClose, onDone }: SignInModalProps): Reac
         )}
 
         <div className="flex justify-end border-t border-border pt-3">
-          <GlassButton variant="ghost" size="sm" onClick={onClose}>
+          <GlassButton variant="ghost" size="sm" disabled={waiting} onClick={onClose}>
             {t('common.close')}
           </GlassButton>
         </div>

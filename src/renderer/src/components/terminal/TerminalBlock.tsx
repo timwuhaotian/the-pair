@@ -144,7 +144,9 @@ export function TerminalBlock({
         )}
         {badges && <span className="flex items-center gap-1.5">{badges}</span>}
         {meta && (
-          <span className="ml-auto flex items-center gap-2 text-muted-foreground">{meta}</span>
+          <span className="ml-auto flex min-w-0 items-center gap-2 text-muted-foreground">
+            {meta}
+          </span>
         )}
       </div>
 

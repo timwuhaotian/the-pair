@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../lib/utils'
+import { formatTokenCount } from '../lib/timeline'
 import type { TurnTokenUsage } from '../types'
 
 interface TokenChipProps {
@@ -8,12 +9,6 @@ interface TokenChipProps {
   isLive?: boolean
   compact?: boolean
   className?: string
-}
-
-function formatTokenCount(count: number): string {
-  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`
-  if (count >= 1000) return `${(count / 1000).toFixed(1)}k`
-  return count.toString()
 }
 
 export const TokenChip = memo(function TokenChip({

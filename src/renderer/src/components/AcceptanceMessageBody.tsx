@@ -33,7 +33,7 @@ function VerdictChip({ verdict }: { verdict: string }): React.ReactNode {
   const { t } = useTranslation()
   return (
     <Chip tone={verdictTone(verdict)}>
-      <span aria-hidden>{verdict === 'pass' ? '✓' : '!'}</span>
+      <span aria-hidden>{verdict === 'pass' ? '✓' : verdict === 'fail' ? '✗' : '·'}</span>
       {verdictLabel(verdict, t)}
     </Chip>
   )

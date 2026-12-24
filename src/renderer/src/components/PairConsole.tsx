@@ -213,8 +213,8 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
   const messageCounts = useMemo(() => {
     const allMessages = viewingRun ? viewingRun.messages : pair.messages
     return {
-      mentor: allMessages.filter((msg) => msg.from === 'mentor').length,
-      executor: allMessages.filter((msg) => msg.from === 'executor').length,
+      mentor: allMessages.filter((msg) => msg.from === 'human' || msg.from === 'mentor').length,
+      executor: allMessages.filter((msg) => msg.from === 'human' || msg.from === 'executor').length,
       all: allMessages.length
     }
   }, [pair.messages, viewingRun])
@@ -284,6 +284,9 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
     setSearchQuery('')
     setActiveMatchId(null)
     setPendingMatchSteps(0)
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLButtonElement>('[data-testid="console-search-toggle"]')?.focus()
+    })
   }, [])
 
   // Cmd/Ctrl+F opens transcript search while this console is mounted. The key
@@ -376,7 +379,7 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
             key={`iter-${iter}-${msg.id}`}
             variant="iteration"
             iteration={iter}
-            maxIterations={pair.maxIterations}
+            maxIterations={pair.adaptiveBudget ?? pair.maxIterations}
           />
         )
         lastIteration = iter
@@ -422,6 +425,7 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
     visibleConsoleMessages,
     dropCountByMessageId,
     pair.maxIterations,
+    pair.adaptiveBudget,
     t,
     searching,
     listQuery,
@@ -871,27 +875,38 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
           className="flex-1 min-h-0 overflow-y-auto scrollbar-thin"
         >
           <div className="flex w-full flex-col gap-2 px-6 py-6">
-            {deduplicatedConsoleMessages.length === 0 && !visibleCurrentTurnCard ? (
-              <>
+            {visibleConsoleMessages.length === 0 && !visibleCurrentTurnCard ? (
+              messageCounts.all === 0 ? (
+                <>
+                  <div className="flex flex-col items-start gap-1 pt-12 font-mono text-[12px] text-muted-foreground">
+                    <span className="uppercase tracking-[0.14em] text-foreground/80">
+                      {t('pair.freshSession')}
+                    </span>
+                    {!isViewingArchived && (
+                      <span className="text-[11px] text-muted-foreground-faint">
+                        {isPairActive(pair.status)
+                          ? t('pair.awaitingFirst')
+                          : t('pair.emptyIdleHint')}
+                      </span>
+                    )}
+                  </div>
+                </>
+              ) : (
                 <div className="flex flex-col items-start gap-1 pt-12 font-mono text-[12px] text-muted-foreground">
                   <span className="uppercase tracking-[0.14em] text-foreground/80">
-                    {t('pair.freshSession')}
+                    {t('console.emptyFiltered')}
                   </span>
-                  {!isViewingArchived && (
-                    <span className="text-[11px] text-muted-foreground-faint">
-                      {isPairActive(pair.status)
-                        ? t('pair.awaitingFirst')
-                        : t('pair.emptyIdleHint')}
-                    </span>
-                  )}
                 </div>
-              </>
+              )
             ) : (
               <>
                 {hiddenMessageCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => setTranscriptExpanded(true)}
+                    onClick={() => {
+                      stickToBottomRef.current = false
+                      setTranscriptExpanded(true)
+                    }}
                     data-testid="console-show-earlier-btn"
                     className="self-start font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground-faint transition-colors hover:text-foreground/80 cursor-pointer"
                   >
@@ -925,7 +940,11 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
                                 void handleStopTurn(visibleCurrentTurnCard)
                               }}
                               disabled={isStoppingTurn}
-                              title={t('console.stopTurn')}
+                              title={
+                                visibleCurrentTurnCard.activity.phase === 'stalled'
+                                  ? t('pair.killProcess')
+                                  : t('console.stopTurn')
+                              }
                               data-testid="console-stop-turn-btn"
                             >
                               {visibleCurrentTurnCard.activity.phase === 'stalled'
@@ -947,7 +966,7 @@ function PairConsole({ pair, className }: PairConsoleProps): React.ReactNode {
                       <TerminalBlock
                         key="active-placeholder"
                         role={pair.turn}
-                        state="done"
+                        state="running"
                         label={(pair.turn === 'mentor'
                           ? t('common.mentor')
                           : t('common.executor')

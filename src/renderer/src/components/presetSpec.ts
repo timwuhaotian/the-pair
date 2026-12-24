@@ -67,7 +67,7 @@ export function switchPresetTemplate(
   next: PairPreset,
   spec: string
 ): string {
-  const task = previous ? (extractPresetTask(previous, spec) ?? '') : spec.trim()
+  const task = previous ? (extractPresetTask(previous, spec) ?? spec.trim()) : spec.trim()
   return wrapInPresetTemplate(next, task)
 }
 

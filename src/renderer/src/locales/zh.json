@@ -10,6 +10,7 @@
   },
   "common": {
     "cancel": "取消",
+    "confirm": "确认",
     "close": "关闭",
     "delete": "删除",
     "save": "保存",
@@ -17,6 +18,7 @@
     "saving": "保存中...",
     "deleting": "删除中...",
     "loading": "加载中...",
+    "loadFailed": "加载失败",
     "refresh": "刷新",
     "turn": "轮次",
     "idle": "空闲",
@@ -51,7 +53,8 @@
     "Paused": "已暂停",
     "Awaiting Human Review": "等待人工审查",
     "Error": "错误",
-    "Finished": "已完成"
+    "Finished": "已完成",
+    "stalledLabel": "停滞"
   },
   "chrome": {
     "title": "The Pair",
@@ -74,13 +77,12 @@
     "switchToDark": "切换到深色模式",
     "switchToLight": "切换到浅色模式",
     "switchLanguage": "切换语言",
-    "language": "语言"
+    "language": "语言",
+    "noModels": "尚未配置模型"
   },
   "dashboard": {
     "title": "Pair 容器",
     "description": "每个 Pair 保留其工作区、默认设置和任务历史。打开一个以继续工作、排队新任务，或更换导师和执行者默认设置而无需重新创建。",
-    "run": "第 {{count}} 次运行",
-    "archived": "{{count}} 个已归档",
     "readyForNewTask": "可执行新任务",
     "delete": "删除",
     "deleting": "删除中...",
@@ -91,7 +93,7 @@
       "finished": "已完成"
     },
     "pairs": {
-      "title": "Pairs"
+      "title": "配对"
     },
     "console": {
       "empty": "选择一个 Pair 查看会话",
@@ -157,11 +159,7 @@
     "checkingHealth": "正在检查提供者健康状态...",
     "checkingDesc": "扫描已安装的提供者和可用模型。",
     "allReady": "全部就绪",
-    "allReadyDesc": "{{providers}} 共有 {{count}} 个模型可用。",
-    "allReadyDesc_plural": "{{providers}} 共有 {{count}} 个模型可用。",
     "partialConfig": "部分配置",
-    "partialConfigDesc": "已就绪 {{count}} 个模型。部分提供者需要关注。",
-    "partialConfigDesc_plural": "已就绪 {{count}} 个模型。部分提供者需要关注。",
     "noProviders": "未配置提供者",
     "noProvidersDesc": "请安装或登录至少一个支持的提供者。",
     "openConfig": "打开配置",
@@ -188,7 +186,7 @@
     "title": "计划待审核",
     "description": "导师已完成规划。批准后执行者开始执行,或附上修改意见打回重新规划。",
     "approve": "批准并开始",
-    "reject": "打回",
+    "reject": "附意见打回…",
     "sendBack": "打回给导师",
     "feedbackPlaceholder": "希望导师修改什么?(可选)",
     "approvedMessage": "已批准计划 — 执行者开始执行。",
@@ -300,8 +298,10 @@
     "notGitRepo": "不是 git 仓库 — 无法使用 worktree",
     "today": "今天",
     "yesterday": "昨天",
-    "daysAgo": "{{count}} 天前",
-    "weeksAgo": "{{count}} 周前",
+    "daysAgo_one": "{{count}} 天前",
+    "daysAgo_other": "{{count}} 天前",
+    "weeksAgo_one": "{{count}} 周前",
+    "weeksAgo_other": "{{count}} 周前",
     "baseBranch": "基准分支（默认当前分支）",
     "fromCurrentBranch": "从当前分支",
     "clearFilter": "清除筛选",
@@ -318,8 +318,6 @@
     "fullAuto": "全自动",
     "pauseReason": "暂停原因",
     "latestAcceptance": "最近验收",
-    "failedChecks": "{{count}} 个检查失败",
-    "failedChecks_plural": "{{count}} 个检查失败",
     "acceptanceRisk": "风险·{{risk}}",
     "acceptanceFailedChecks": "失败·{{count}}",
     "verdictError": "判定错误",
@@ -380,6 +378,7 @@
   },
   "console": {
     "all": "全部",
+    "emptyFiltered": "没有符合此筛选的消息。",
     "missionSpecs": "任务",
     "acceptance": "验收",
     "collapse": "收起",
@@ -447,6 +446,7 @@
     "moreFiles_other": "还有 {{count}} 个文件…",
     "you": "你",
     "iteration": "迭代 {{value}}",
+    "iterUnit": "迭代 {{count}}",
     "messageType": {
       "plan": "计划",
       "result": "结果",
@@ -519,7 +519,14 @@
     "output": "输出",
     "lastActivityAgo": "上次活动 {{time}} 前",
     "subtitle": "所有 Pair 的实时状态与最近事件。",
-    "attentionHint": "有 {{count}} 个 Pair 需要人工处理 — 点击上方进入。"
+    "attentionHint_one": "有 {{count}} 个 Pair 需要人工处理 — 点击上方进入。",
+    "attentionHint_other": "有 {{count}} 个 Pair 需要人工处理 — 点击上方进入。",
+    "time": {
+      "justNow": "刚刚",
+      "minutesAgo": "{{count}}分钟前",
+      "hoursAgo": "{{count}}小时前",
+      "daysAgo": "{{count}}天前"
+    }
   },
   "errors": {
     "executionError": "执行错误",
@@ -535,7 +542,6 @@
     "viewDetails": "查看错误详情",
     "retrying": "正在重试...",
     "retry": "重试轮次",
-    "discard": "放弃并新建任务",
     "errorTip": "提示：如果此错误持续出现，请尝试将任务分解为更小的步骤，或检查修改文件面板是否有意外更改。",
     "iterations": "迭代次数",
     "iterationsAdaptive": "迭代次数（自适应）",
@@ -614,12 +620,15 @@
     "activity": "动态",
     "models": "模型",
     "insights": "洞察",
+    "badgeRunning_one": "{{count}} 个运行中",
     "badgeRunning_other": "{{count}} 个运行中",
+    "badgeAttention_one": "{{count}} 个需要处理",
     "badgeAttention_other": "{{count}} 个需要处理",
+    "badgeCredentials_one": "{{count}} 个端点缺少凭据",
     "badgeCredentials_other": "{{count}} 个端点缺少凭据"
   },
   "hub": {
-    "title": "Pairs",
+    "title": "配对",
     "subtitle": "选择一个 Pair 打开会话，或创建一个新的。",
     "pausePair": "暂停 {{name}}",
     "resumePair": "继续 {{name}}",
@@ -630,7 +639,9 @@
   },
   "recovery": {
     "title": "已恢复的会话",
-    "description": "有 {{count}} 个恢复的 Pair 需要人工处理 — 选择一个继续。"
+    "description_one": "有 {{count}} 个恢复的 Pair 需要人工处理 — 选择一个继续。",
+    "description_other": "有 {{count}} 个恢复的 Pair 需要人工处理 — 选择一个继续。",
+    "more": "还有 {{count}} 个"
   },
   "palette": {
     "title": "命令面板",
@@ -638,7 +649,7 @@
     "noResults": "没有匹配的命令",
     "results": "命令",
     "groups": {
-      "pair": "Pair",
+      "pair": "配对",
       "go": "前往",
       "view": "视图",
       "app": "应用"
@@ -670,12 +681,15 @@
     "emptyHint": "扫描本机其他编程 agent，或手动添加一个接口。",
     "noAccount": "无凭据",
     "accountCount": "{{ready}}/{{total}} 个账号",
-    "modelCount": "{{count}} 个模型",
+    "modelCount_one": "{{count}} 个模型",
+    "modelCount_other": "{{count}} 个模型",
     "accounts": "账号",
     "noAccounts": "这个接口还没有账号。",
     "models": "模型",
     "replaceKey": "更换密钥",
     "deleteAccount": "移除账号",
+    "deleteAccountTitle": "移除该账户？",
+    "deleteAccountBody": "存储的凭据将被删除，再次使用该端点需重新输入。",
     "accountKind": {
       "apiKey": "API 密钥",
       "chatgptOauth": "ChatGPT",

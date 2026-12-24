@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { cn } from '../lib/utils'
 
 export type ActivityType = 'status_change' | 'handoff' | 'result' | 'acceptance'
@@ -18,16 +20,16 @@ const GLYPH: Record<ActivityType, { char: string; tone: string }> = {
   acceptance: { char: '◇', tone: 'state-running' }
 }
 
-function formatRelativeTime(timestamp: number): string {
+function formatRelativeTime(t: TFunction, timestamp: number): string {
   const now = Date.now()
   const diff = now - timestamp
   const minutes = Math.floor(diff / 60000)
   const hours = Math.floor(diff / 3600000)
 
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m ago`
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+  if (minutes < 1) return t('activity.time.justNow')
+  if (minutes < 60) return t('activity.time.minutesAgo', { count: minutes })
+  if (hours < 24) return t('activity.time.hoursAgo', { count: hours })
+  return t('activity.time.daysAgo', { count: Math.floor(hours / 24) })
 }
 
 interface ActivityItemProps {
@@ -36,6 +38,7 @@ interface ActivityItemProps {
 }
 
 export function ActivityItem({ activity, className }: ActivityItemProps): React.ReactNode {
+  const { t } = useTranslation()
   const g = GLYPH[activity.type]
   return (
     <div className={cn('flex items-baseline gap-2 py-1.5 text-[13px]', className)}>
@@ -43,12 +46,12 @@ export function ActivityItem({ activity, className }: ActivityItemProps): React.
         {g.char}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="text-foreground/90">
+        <div className="line-clamp-2 text-foreground/90">
           <span className="font-medium">{activity.pairName}</span>
-          <span className="line-clamp-2 text-muted-foreground"> — {activity.description}</span>
+          <span className="text-muted-foreground"> — {activity.description}</span>
         </div>
         <div className="font-mono text-[11px] text-muted-foreground-faint">
-          · {formatRelativeTime(activity.timestamp)}
+          · {formatRelativeTime(t, activity.timestamp)}
         </div>
       </div>
     </div>

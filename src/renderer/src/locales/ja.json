@@ -10,6 +10,7 @@
   },
   "common": {
     "cancel": "キャンセル",
+    "confirm": "確認",
     "close": "閉じる",
     "delete": "削除",
     "save": "保存",
@@ -17,6 +18,7 @@
     "saving": "保存中...",
     "deleting": "削除中...",
     "loading": "読み込み中...",
+    "loadFailed": "読み込みに失敗しました",
     "refresh": "更新",
     "turn": "ターン",
     "idle": "アイドル",
@@ -64,13 +66,12 @@
     "switchToDark": "ダークモードに切り替え",
     "switchToLight": "ライトモードに切り替え",
     "switchLanguage": "言語を切り替え",
-    "language": "言語"
+    "language": "言語",
+    "noModels": "モデルが未設定です"
   },
   "dashboard": {
     "title": "ペアコンテナ",
     "description": "各ペアはワークスペース、デフォルト設定、タスク履歴を保持します。作業を続ける、新しいタスクをキューに入れる、メンターと実行者のデフォルトを入れ替える等操作が可能です。",
-    "run": "実行 {{count}}",
-    "archived": "{{count}} 件アーカイブ済み",
     "readyForNewTask": "新しいタスクの準備完了",
     "delete": "削除",
     "deleting": "削除中...",
@@ -147,11 +148,7 @@
     "checkingHealth": "プロバイダーのヘルスを確認中...",
     "checkingDesc": "インストール済みプロバイダーと利用可能なモデルをスキャン中。",
     "allReady": "すべて準備完了",
-    "allReadyDesc": "{{providers}} で {{count}} 個のモデルが利用可能です。",
-    "allReadyDesc_plural": "{{providers}} で {{count}} 個のモデルが利用可能です。",
     "partialConfig": "部分的な設定",
-    "partialConfigDesc": "{{count}} 個のモデルが準備完了。一部のプロバイダーに注意が必要です。",
-    "partialConfigDesc_plural": "{{count}} 個のモデルが準備完了。一部のプロバイダーに注意が必要です。",
     "noProviders": "プロバイダーが設定されていません",
     "noProvidersDesc": "サポートされているプロバイダーを少なくとも1つインストールまたはサインインしてください。",
     "openConfig": "設定を開く",
@@ -178,7 +175,7 @@
     "title": "プランをレビューしてください",
     "description": "メンターがプランを作成しました。承認すると実行者が開始します。修正が必要な場合はメモを付けて差し戻してください。",
     "approve": "承認して開始",
-    "reject": "差し戻す",
+    "reject": "メモを付けて差し戻す…",
     "sendBack": "メンターに差し戻す",
     "feedbackPlaceholder": "メンターに修正してほしい点は?(任意)",
     "approvedMessage": "プランを承認しました — 実行者を開始します。",
@@ -290,8 +287,10 @@
     "notGitRepo": "git リポジトリではありません — worktree は利用できません",
     "today": "今日",
     "yesterday": "昨日",
-    "daysAgo": "{{count}} 日前",
-    "weeksAgo": "{{count}} 週間前",
+    "daysAgo_one": "{{count}} 日前",
+    "daysAgo_other": "{{count}} 日前",
+    "weeksAgo_one": "{{count}} 週間前",
+    "weeksAgo_other": "{{count}} 週間前",
     "baseBranch": "ベースブランチ（既定は現在のブランチ）",
     "fromCurrentBranch": "現在のブランチから",
     "clearFilter": "フィルターをクリア",
@@ -308,8 +307,6 @@
     "fullAuto": "フルオート",
     "pauseReason": "停止理由",
     "latestAcceptance": "最新の検収",
-    "failedChecks": "{{count}} 件のチェック失敗",
-    "failedChecks_plural": "{{count}} 件のチェック失敗",
     "acceptanceRisk": "リスク·{{risk}}",
     "acceptanceFailedChecks": "失敗·{{count}}",
     "verdictError": "判定エラー",
@@ -370,6 +367,7 @@
   },
   "console": {
     "all": "すべて",
+    "emptyFiltered": "このフィルターに一致するメッセージはありません。",
     "missionSpecs": "タスク",
     "acceptance": "検収",
     "collapse": "折りたたむ",
@@ -437,6 +435,7 @@
     "moreFiles_other": "他 {{count}} 件のファイル…",
     "you": "あなた",
     "iteration": "反復 {{value}}",
+    "iterUnit": "イテ {{count}}",
     "messageType": {
       "plan": "計画",
       "result": "結果",
@@ -509,7 +508,14 @@
     "output": "出力",
     "lastActivityAgo": "最後のアクティビティ {{time}} 前",
     "subtitle": "全ペアのライブ状態と最近のイベント。",
-    "attentionHint": "{{count}} 件のペアが人の判断を待っています — 上から選択して開きます。"
+    "attentionHint_one": "{{count}} 件のペアが人の判断を待っています — 上から選択して開きます。",
+    "attentionHint_other": "{{count}} 件のペアが人の判断を待っています — 上から選択して開きます。",
+    "time": {
+      "justNow": "たった今",
+      "minutesAgo": "{{count}}分前",
+      "hoursAgo": "{{count}}時間前",
+      "daysAgo": "{{count}}日前"
+    }
   },
   "errors": {
     "executionError": "実行エラー",
@@ -525,7 +531,6 @@
     "viewDetails": "エラーの詳細を表示",
     "retrying": "再試行中...",
     "retry": "ターンを再試行",
-    "discard": "破棄して新しいタスク",
     "errorTip": "ヒント: このエラーが継続する場合は、タスクを小さなステップに分割するか、変更ファイルパネルで意図しない変更を確認してください。",
     "iterations": "反復回数",
     "iterationsAdaptive": "反復回数（アダプティブ）",
@@ -602,7 +607,8 @@
     "Paused": "一時停止中",
     "Awaiting Human Review": "人手レビュー待ち",
     "Error": "エラー",
-    "Finished": "完了"
+    "Finished": "完了",
+    "stalledLabel": "停滞"
   },
   "quickActions": {
     "create": "新しいペア"
@@ -614,8 +620,11 @@
     "activity": "アクティビティ",
     "models": "モデル",
     "insights": "インサイト",
+    "badgeRunning_one": "{{count}} 件実行中",
     "badgeRunning_other": "{{count}} 件実行中",
+    "badgeAttention_one": "{{count}} 件要対応",
     "badgeAttention_other": "{{count}} 件要対応",
+    "badgeCredentials_one": "認証情報が必要なエンドポイント {{count}} 件",
     "badgeCredentials_other": "認証情報が必要なエンドポイント {{count}} 件"
   },
   "hub": {
@@ -630,7 +639,9 @@
   },
   "recovery": {
     "title": "復元されたセッション",
-    "description": "復元された {{count}} 件のペアが人の判断を待っています — 選んで続行します。"
+    "description_one": "復元された {{count}} 件のペアが人の判断を待っています — 選んで続行します。",
+    "description_other": "復元された {{count}} 件のペアが人の判断を待っています — 選んで続行します。",
+    "more": "他 {{count}} 件"
   },
   "palette": {
     "title": "コマンドパレット",
@@ -670,12 +681,15 @@
     "emptyHint": "この Mac の他のコーディング agent をスキャンするか、手動で追加してください。",
     "noAccount": "認証情報なし",
     "accountCount": "アカウント {{ready}}/{{total}}",
-    "modelCount": "モデル {{count}} 件",
+    "modelCount_one": "モデル {{count}} 件",
+    "modelCount_other": "モデル {{count}} 件",
     "accounts": "アカウント",
     "noAccounts": "このエンドポイントにはまだアカウントがありません。",
     "models": "モデル",
     "replaceKey": "キーを置き換える",
     "deleteAccount": "アカウントを削除",
+    "deleteAccountTitle": "このアカウントを削除しますか？",
+    "deleteAccountBody": "保存された認証情報は削除され、再利用には再入力が必要です。",
     "accountKind": {
       "apiKey": "API キー",
       "chatgptOauth": "ChatGPT",

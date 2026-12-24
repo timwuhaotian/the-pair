@@ -50,7 +50,7 @@ const PairCard = React.memo(function PairCard({
     <div
       data-testid={`hub-pair-card-${pair.id}`}
       className={cn(
-        'shell-card shell-card-hover group relative flex w-full flex-col gap-2 px-4 py-3 animate-in fade-in slide-in-from-bottom-2 duration-300',
+        'shell-card shell-card-hover group relative flex w-full flex-col gap-2 px-4 py-3 animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none',
         className
       )}
     >
@@ -232,9 +232,9 @@ export function PairsHub({
     <div data-testid="pairs-hub" className="flex h-full flex-col overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 pt-5">
         <div>
-          <h1 className="text-[17px] font-semibold tracking-tight text-foreground">
+          <h2 className="text-[17px] font-semibold tracking-tight text-foreground">
             {t('hub.title')}
-          </h1>
+          </h2>
           <p className="mt-0.5 text-[13px] text-muted-foreground">{t('hub.subtitle')}</p>
         </div>
         <GlassButton

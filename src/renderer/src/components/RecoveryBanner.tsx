@@ -52,6 +52,14 @@ export function RecoveryBanner({
               <span className="min-w-0 truncate">{pair.name}</span>
             </GlassButton>
           ))}
+          {pairs.length > 5 && (
+            <span
+              data-testid="recovery-more"
+              className="inline-flex items-center self-center rounded-full border border-border px-2 py-px text-[11px] tabular-nums text-muted-foreground"
+            >
+              {t('recovery.more', { count: pairs.length - 5 })}
+            </span>
+          )}
         </div>
       </div>
       <IconButton

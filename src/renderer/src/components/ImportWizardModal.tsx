@@ -92,12 +92,12 @@ export function ImportWizardModal({
   return (
     <GlassModal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={dismiss}
       title={t('models.wizard.title')}
       className="max-w-2xl"
       data-testid="import-wizard"
     >
-      <div className="space-y-3 px-4 py-4">
+      <div className="space-y-3">
         <p className="text-[12px] text-muted-foreground">{t('models.wizard.intro')}</p>
 
         {error && (
@@ -219,7 +219,7 @@ export function ImportWizardModal({
             </GlassButton>
           }
         >
-          <GlassButton variant="ghost" size="sm" onClick={onClose}>
+          <GlassButton variant="ghost" size="sm" onClick={dismiss}>
             {t('common.cancel')}
           </GlassButton>
           <GlassButton

@@ -19,6 +19,7 @@ interface IconButtonProps {
   'aria-pressed'?: boolean
   'aria-expanded'?: boolean
   'aria-haspopup'?: 'menu' | 'listbox' | 'dialog'
+  describedBy?: string
   'data-testid'?: string
 }
 
@@ -43,6 +44,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
     'aria-pressed': ariaPressed,
     'aria-expanded': ariaExpanded,
     'aria-haspopup': ariaHaspopup,
+    describedBy,
     'data-testid': dataTestId
   },
   ref
@@ -57,6 +59,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
       aria-pressed={ariaPressed}
       aria-expanded={ariaExpanded}
       aria-haspopup={ariaHaspopup}
+      aria-describedby={describedBy}
       title={title ?? ariaLabel}
       data-testid={dataTestId}
       className={cn(

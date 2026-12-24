@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next'
 import { cn } from '../lib/utils'
 import { TokenChip } from './TokenChip'
 import { Chip } from './ui/Chip'
-import { toneClasses } from '../lib/ui'
+import { toneClasses, type Tone } from '../lib/ui'
 import { verdictTone } from '../lib/acceptanceTone'
 import type { TimelineEvent } from '../lib/timeline'
 import { formatTimestamp, formatDuration } from '../lib/timeline'
@@ -32,6 +32,20 @@ function eventGlyph(event: TimelineEvent): { char: string; tone: string } {
     case 'handoff':
       return { char: '·', tone: 'text-muted-foreground-faint' }
   }
+}
+
+function riskTone(risk: string): Tone {
+  if (risk === 'low') return 'done'
+  if (risk === 'medium') return 'running'
+  if (risk === 'high') return 'error'
+  return 'neutral'
+}
+
+function riskLabel(risk: string, t: TFunction): string {
+  if (risk === 'low') return t('console.risk.low')
+  if (risk === 'medium') return t('console.risk.medium')
+  if (risk === 'high') return t('console.risk.high')
+  return risk
 }
 
 /** Terse, lowercase TTY labels in the reader's locale (lowercasing is a no-op for CJK). */
@@ -85,12 +99,16 @@ export function TimelineEventItem({
               {formatDuration(event.durationMs)}
             </span>
           )}
-          {event.from !== 'human' && <TokenChip usage={event.tokenUsage} compact />}
+          {event.from !== 'human' && event.tokenUsage && (
+            <TokenChip usage={event.tokenUsage} compact />
+          )}
         </div>
 
         {event.acceptanceVerdict && (
           <div className="mt-0.5 flex items-baseline gap-1.5">
-            <Chip>{event.acceptanceVerdict.risk}</Chip>
+            <Chip tone={riskTone(event.acceptanceVerdict.risk)}>
+              {riskLabel(event.acceptanceVerdict.risk, t)}
+            </Chip>
           </div>
         )}
 

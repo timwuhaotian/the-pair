@@ -40,16 +40,21 @@ export function StatusBadge({ status, stalled }: StatusBadgeProps): React.ReactN
 
   // Localized label — fall back to raw status if no translation key exists.
   const label = t(`status.${status}`, { defaultValue: status })
+  let displayLabel = label
+  if (stalled) {
+    const stalledLabel = t('status.stalledLabel', { status: label, defaultValue: 'Stalled' })
+    displayLabel = stalledLabel.startsWith(label) ? stalledLabel : `${label} · ${stalledLabel}`
+  }
 
   return (
-    <Chip shape="pill" tone={tone} title={label}>
+    <Chip shape="pill" tone={tone} title={displayLabel}>
       <span
         aria-hidden
         className={cn('min-w-[1ch] select-none text-center tabular-nums', isActive && 'tty-blink')}
       >
         {glyph}
       </span>
-      <span>{label}</span>
+      <span>{displayLabel}</span>
     </Chip>
   )
 }

@@ -46,7 +46,7 @@ function fileStatusTone(status: string): string {
   if (status === 'A') return 'state-done'
   if (status === 'M') return 'state-running'
   if (status === 'D') return 'state-error'
-  if (status === 'R') return 'role-executor'
+  if (status === 'R') return 'text-muted-foreground'
   return 'text-muted-foreground-faint'
 }
 
@@ -62,7 +62,8 @@ function ModifiedFileRow({
   diff,
   loading,
   error,
-  onToggle
+  onToggle,
+  onRetry
 }: {
   file: ModifiedFile
   expanded: boolean
@@ -70,6 +71,7 @@ function ModifiedFileRow({
   loading: boolean
   error: string | null
   onToggle: () => void
+  onRetry: () => void
 }): React.ReactNode {
   return (
     <div>
@@ -77,6 +79,7 @@ function ModifiedFileRow({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
+        aria-controls={expanded ? `ops-file-diff-${file.path}` : undefined}
         data-testid={`ops-file-row-${file.path}`}
         title={file.path}
         className={cn(
@@ -101,10 +104,11 @@ function ModifiedFileRow({
       </button>
       {expanded && (
         <div
+          id={`ops-file-diff-${file.path}`}
           data-testid={`ops-file-diff-${file.path}`}
           className="border-t border-border/40 bg-background/40 max-h-[320px] overflow-auto scrollbar-thin"
         >
-          <InlineDiff diff={diff} loading={loading} error={error} />
+          <InlineDiff diff={diff} loading={loading} error={error} onRetry={onRetry} />
         </div>
       )}
     </div>
@@ -208,9 +212,10 @@ function LastOutputAge({ timestamp }: { timestamp?: number }): React.ReactNode {
   const { t } = useTranslation()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (!timestamp) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [timestamp])
   if (!timestamp) return '—'
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
   return t('pair.usageAgo', { value: formatAge(seconds) })
@@ -625,13 +630,14 @@ function PairOperationsPanel({
     }
   }
 
-  const handleToggleFile = (file: ModifiedFile): void => {
-    if (expandedPath === file.path) {
-      setExpandedPath(null)
-      return
-    }
-    setExpandedPath(file.path)
-    if (diffCache[file.path] || diffErrorCache[file.path] || diffLoadingPath === file.path) return
+  const fetchDiff = (file: ModifiedFile): void => {
+    if (diffCache[file.path] || diffLoadingPath === file.path) return
+    setDiffErrorCache((prev) => {
+      if (!prev[file.path]) return prev
+      const next = { ...prev }
+      delete next[file.path]
+      return next
+    })
     const requestId = ++diffRequestRef.current
     setDiffLoadingPath(file.path)
     void window.api.repo
@@ -639,11 +645,6 @@ function PairOperationsPanel({
       .then((diff) => {
         if (requestId !== diffRequestRef.current) return
         setDiffCache((prev) => ({ ...prev, [file.path]: diff }))
-        setDiffErrorCache((prev) => {
-          const next = { ...prev }
-          delete next[file.path]
-          return next
-        })
       })
       .catch((err: unknown) => {
         if (requestId !== diffRequestRef.current) return
@@ -655,6 +656,15 @@ function PairOperationsPanel({
       .finally(() => {
         if (requestId === diffRequestRef.current) setDiffLoadingPath(null)
       })
+  }
+
+  const handleToggleFile = (file: ModifiedFile): void => {
+    if (expandedPath === file.path) {
+      setExpandedPath(null)
+      return
+    }
+    setExpandedPath(file.path)
+    fetchDiff(file)
   }
 
   const formatRunStamp = (ts?: number): string => {
@@ -760,7 +770,7 @@ function PairOperationsPanel({
         />
       )}
 
-      {retryError && pair.status === 'Error' && (
+      {retryError && (
         <div
           role="alert"
           data-testid="ops-retry-error"
@@ -778,13 +788,19 @@ function PairOperationsPanel({
           badge={
             pair.latestAcceptance.verdict && (
               <Chip tone={verdictTone(pair.latestAcceptance.verdict.verdict)}>
-                {pair.latestAcceptance.verdict.verdict}
+                {t(`console.verdict.${pair.latestAcceptance.verdict.verdict}`, {
+                  defaultValue: pair.latestAcceptance.verdict.verdict
+                })}
               </Chip>
             )
           }
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <Chip>{t('pair.acceptanceRisk', { risk: pair.latestAcceptance.risk })}</Chip>
+            <Chip>
+              {t(`console.risk.${pair.latestAcceptance.risk}`, {
+                defaultValue: pair.latestAcceptance.risk
+              })}
+            </Chip>
             <Chip tone={failedChecks > 0 ? 'error' : 'neutral'}>
               {t('pair.acceptanceFailedChecks', { count: failedChecks })}
             </Chip>
@@ -1102,6 +1118,7 @@ function PairOperationsPanel({
                     loading={diffLoadingPath === file.path}
                     error={diffErrorCache[file.path] ?? null}
                     onToggle={() => handleToggleFile(file)}
+                    onRetry={() => fetchDiff(file)}
                   />
                 ))}
               </div>

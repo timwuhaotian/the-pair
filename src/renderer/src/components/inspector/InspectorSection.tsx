@@ -36,7 +36,7 @@ export function InspectorSection({
           type="button"
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
-          aria-controls={`inspector-body-${id}`}
+          aria-controls={open ? `inspector-body-${id}` : undefined}
           data-testid={`inspector-toggle-${id}`}
           className={cn(
             'flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm px-1 py-0.5 text-left transition-colors',

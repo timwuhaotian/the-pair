@@ -10,6 +10,7 @@
   },
   "common": {
     "cancel": "Cancel",
+    "confirm": "Confirm",
     "close": "Close",
     "delete": "Delete",
     "save": "Save",
@@ -17,6 +18,7 @@
     "saving": "Saving...",
     "deleting": "Deleting...",
     "loading": "Loading...",
+    "loadFailed": "Failed to load",
     "refresh": "Refresh",
     "turn": "turn",
     "idle": "idle",
@@ -51,7 +53,8 @@
     "Paused": "Paused",
     "Awaiting Human Review": "Awaiting Human Review",
     "Error": "Error",
-    "Finished": "Finished"
+    "Finished": "Finished",
+    "stalledLabel": "Stalled"
   },
   "chrome": {
     "title": "The Pair",
@@ -74,13 +77,12 @@
     "switchToDark": "Switch to dark mode",
     "switchToLight": "Switch to light mode",
     "switchLanguage": "Switch language",
-    "language": "Language"
+    "language": "Language",
+    "noModels": "No models configured yet"
   },
   "dashboard": {
     "title": "Pair Containers",
     "description": "Each pair keeps its workspace, defaults, and task history. Open one to continue work, queue a new task, or swap mentor and executor defaults without recreating the setup.",
-    "run": "Run {{count}}",
-    "archived": "{{count}} archived",
     "readyForNewTask": "Ready for new task",
     "delete": "Delete",
     "deleting": "Deleting...",
@@ -102,7 +104,7 @@
       "active": "Active",
       "paused": "Paused",
       "ready": "Ready",
-      "completed": "Completed"
+      "completed": "Finished"
     },
     "card": {
       "turns": "turns",
@@ -157,11 +159,7 @@
     "checkingHealth": "Checking provider health...",
     "checkingDesc": "Scanning for installed providers and available models.",
     "allReady": "All systems ready",
-    "allReadyDesc_plural": "{{count}} models available across {{providers}}.",
-    "allReadyDesc": "{{count}} model available across {{providers}}.",
     "partialConfig": "Partial configuration",
-    "partialConfigDesc_plural": "{{count}} models ready. Some providers may need attention.",
-    "partialConfigDesc": "{{count}} model ready. Some providers may need attention.",
     "noProviders": "No providers configured",
     "noProvidersDesc": "Install or sign in to at least one supported provider.",
     "openConfig": "Open Config",
@@ -188,7 +186,7 @@
     "title": "Plan ready for review",
     "description": "The mentor finished planning. Approve to let the executor start, or send it back with notes to revise.",
     "approve": "Approve & start",
-    "reject": "Send back",
+    "reject": "Send back with notes…",
     "sendBack": "Send back to mentor",
     "feedbackPlaceholder": "What should the mentor change? (optional)",
     "approvedMessage": "Approved the plan — executor starting.",
@@ -300,8 +298,10 @@
     "notGitRepo": "Not a git repository — worktrees unavailable",
     "today": "Today",
     "yesterday": "Yesterday",
-    "daysAgo": "{{count}} days ago",
-    "weeksAgo": "{{count}} weeks ago",
+    "daysAgo_one": "{{count}} day ago",
+    "daysAgo_other": "{{count}} days ago",
+    "weeksAgo_one": "{{count}} week ago",
+    "weeksAgo_other": "{{count}} weeks ago",
     "baseBranch": "base branch (defaults to current)",
     "fromCurrentBranch": "from current branch",
     "clearFilter": "Clear filter",
@@ -318,8 +318,6 @@
     "fullAuto": "Full Auto",
     "pauseReason": "Pause reason",
     "latestAcceptance": "Latest Acceptance",
-    "failedChecks_plural": "{{count}} failed checks",
-    "failedChecks": "{{count}} failed check",
     "acceptanceRisk": "risk·{{risk}}",
     "acceptanceFailedChecks": "fail·{{count}}",
     "verdictError": "verdict error",
@@ -380,6 +378,7 @@
   },
   "console": {
     "all": "All",
+    "emptyFiltered": "No messages match this filter.",
     "missionSpecs": "Task",
     "acceptance": "acceptance",
     "collapse": "Collapse",
@@ -447,6 +446,7 @@
     "moreFiles_other": "{{count}} more files…",
     "you": "You",
     "iteration": "iteration {{value}}",
+    "iterUnit": "iter {{count}}",
     "messageType": {
       "plan": "plan",
       "result": "result",
@@ -519,7 +519,14 @@
     "output": "Output",
     "lastActivityAgo": "last activity {{time}} ago",
     "subtitle": "Live status and recent events across all pairs.",
-    "attentionHint": "{{count}} pair needs a human decision — select one above to jump in."
+    "attentionHint_one": "{{count}} pair needs a human decision — select one above to jump in.",
+    "attentionHint_other": "{{count}} pairs need a human decision — select one above to jump in.",
+    "time": {
+      "justNow": "just now",
+      "minutesAgo": "{{count}}m ago",
+      "hoursAgo": "{{count}}h ago",
+      "daysAgo": "{{count}}d ago"
+    }
   },
   "errors": {
     "executionError": "Execution Error",
@@ -535,7 +542,6 @@
     "viewDetails": "View error details",
     "retrying": "Retrying...",
     "retry": "Retry Turn",
-    "discard": "Discard & New Task",
     "errorTip": "Tip: If this error persists, try breaking the task into smaller steps or check the modified files panel for any unintended changes.",
     "iterations": "Iterations",
     "iterationsAdaptive": "Iterations (adaptive)",
@@ -633,7 +639,9 @@
   },
   "recovery": {
     "title": "Recovered sessions",
-    "description": "{{count}} restored pair needs a human decision — pick one to continue."
+    "description_one": "{{count}} restored pair needs a human decision — pick one to continue.",
+    "description_other": "{{count}} restored pairs need a human decision — pick one to continue.",
+    "more": "+{{count}} more"
   },
   "palette": {
     "title": "Command Palette",
@@ -673,12 +681,15 @@
     "emptyHint": "Scan this machine for other coding agents, or add an endpoint by hand.",
     "noAccount": "No credential",
     "accountCount": "{{ready}}/{{total}} accounts",
-    "modelCount": "{{count}} models",
+    "modelCount_one": "{{count}} model",
+    "modelCount_other": "{{count}} models",
     "accounts": "Accounts",
     "noAccounts": "No accounts on this endpoint yet.",
     "models": "Models",
     "replaceKey": "Replace key",
     "deleteAccount": "Remove account",
+    "deleteAccountTitle": "Remove this account?",
+    "deleteAccountBody": "The stored credential is deleted and must be re-entered to use this endpoint again.",
     "accountKind": {
       "apiKey": "API key",
       "chatgptOauth": "ChatGPT",

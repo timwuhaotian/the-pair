@@ -18,7 +18,9 @@ export function TimelineIterationGroup({
   return (
     <div className={cn('font-mono', !isLast && 'pb-3 border-b border-border/30 mb-3')}>
       <div className="mb-1 flex items-baseline gap-2 text-[10px] uppercase tracking-[0.14em]">
-        <span className="text-foreground/80">── iter {group.iteration}</span>
+        <span className="text-foreground/80">
+          ── {t('console.iterUnit', { count: group.iteration })}
+        </span>
         <span className="text-muted-foreground-faint tabular-nums">
           {formatDuration(group.durationMs)}
         </span>

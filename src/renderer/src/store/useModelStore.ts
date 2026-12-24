@@ -5,6 +5,7 @@ import { usePairStore } from './usePairStore'
 interface ModelStore {
   providers: ProviderView[]
   loaded: boolean
+  loadError: boolean
   load: () => Promise<void>
   /** Applies the registry a command just returned. */
   replace: (providers: ProviderView[]) => void
@@ -17,34 +18,40 @@ function publish(providers: ProviderView[]): void {
   usePairStore.setState({ providers })
 }
 
-/** `null` when the read failed: the caller then keeps the list it already has. */
-async function fetchProviders(): Promise<ProviderView[] | null> {
+/** `'failed'` when the read errored — the caller then keeps the list it already has. */
+async function fetchProviders(): Promise<{ providers: ProviderView[] } | 'failed' | null> {
   const api = typeof window === 'undefined' ? undefined : window.api
   if (!api) return null
   try {
     const providers = await api.models.list()
     // A missing registry file is the normal first-run state, not an error.
-    return Array.isArray(providers) ? providers : []
+    return { providers: Array.isArray(providers) ? providers : [] }
   } catch {
-    return null
+    return 'failed'
   }
 }
 
 export const useModelStore = create<ModelStore>((set) => ({
   providers: [],
   loaded: false,
+  loadError: false,
   load: async () => {
-    const providers = await fetchProviders()
+    const result = await fetchProviders()
+    // No IPC host (plain browser, unit tests): nothing to load, nothing failed.
+    if (!result) return
     // A failed read leaves the list alone: overwriting it with an empty one would
     // empty every model picker over a single transient IPC failure, and `loaded`
     // would then stop anything from ever asking again.
-    if (!providers) return
-    publish(providers)
-    set({ providers, loaded: true })
+    if (result === 'failed') {
+      set({ loadError: true })
+      return
+    }
+    publish(result.providers)
+    set({ providers: result.providers, loaded: true, loadError: false })
   },
   replace: (providers: ProviderView[]) => {
     publish(providers)
-    set({ providers, loaded: true })
+    set({ providers, loaded: true, loadError: false })
   }
 }))
 

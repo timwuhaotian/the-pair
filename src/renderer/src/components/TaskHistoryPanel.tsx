@@ -112,7 +112,7 @@ function HistoryList({
                     </span>
                   </div>
                   <p
-                    className="mt-0.5 line-clamp-2 font-mono text-[11px] leading-relaxed text-foreground/85 group-hover:line-clamp-3"
+                    className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-foreground/85"
                     title={run.spec}
                   >
                     {run.spec}
@@ -126,9 +126,15 @@ function HistoryList({
                     {run.latestAcceptance?.verdict && (
                       <>
                         <Chip tone={verdictTone(run.latestAcceptance.verdict.verdict)}>
-                          {run.latestAcceptance.verdict.verdict}
+                          {t(`console.verdict.${run.latestAcceptance.verdict.verdict}`, {
+                            defaultValue: run.latestAcceptance.verdict.verdict
+                          })}
                         </Chip>
-                        <Chip>{run.latestAcceptance.risk}</Chip>
+                        <Chip>
+                          {t(`console.risk.${run.latestAcceptance.risk}`, {
+                            defaultValue: run.latestAcceptance.risk
+                          })}
+                        </Chip>
                       </>
                     )}
                     <span className="ml-auto tabular-nums">{formatDate(run.startedAt)}</span>

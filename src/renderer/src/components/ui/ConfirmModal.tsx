@@ -1,5 +1,6 @@
 import React, { useId } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
 import { GlassButton } from './GlassButton'
 import { GlassModal } from './GlassModal'
@@ -21,12 +22,13 @@ export function ConfirmModal({
   isOpen,
   title,
   message,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   variant = 'destructive',
   onConfirm,
   onCancel
 }: ConfirmModalProps): React.ReactNode {
+  const { t } = useTranslation()
   const toneClass = variant === 'destructive' ? 'state-error' : 'state-running'
   // The message is what the user is confirming: screen readers announce it
   // with the dialog's name, not only when they wander into the body.
@@ -48,14 +50,14 @@ export function ConfirmModal({
       </div>
       <ModalFooter>
         <GlassButton variant="secondary" onClick={onCancel} data-testid="confirm-modal-cancel">
-          {cancelLabel}
+          {cancelLabel ?? t('common.cancel')}
         </GlassButton>
         <GlassButton
           variant={variant === 'destructive' ? 'destructive' : 'primary'}
           onClick={onConfirm}
           data-testid="confirm-modal-confirm"
         >
-          {confirmLabel}
+          {confirmLabel ?? t('common.confirm')}
         </GlassButton>
       </ModalFooter>
     </GlassModal>

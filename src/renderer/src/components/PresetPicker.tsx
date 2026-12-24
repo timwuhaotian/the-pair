@@ -93,8 +93,8 @@ function PresetPopover({
     }
   }, [])
 
-  useLayoutEffect(() => {
-    if (!open || !triggerRef.current) return
+  const placeTooltip = useCallback(() => {
+    if (!triggerRef.current) return
     const triggerRect = triggerRef.current.getBoundingClientRect()
     const popoverWidth = 256
     const gap = 8
@@ -110,7 +110,22 @@ function PresetPopover({
     }
     if (top < 8) top = triggerRect.bottom + gap
     setPosition({ top, left })
-  }, [open])
+  }, [])
+
+  useLayoutEffect(() => {
+    if (open) placeTooltip()
+  }, [open, placeTooltip])
+
+  useEffect(() => {
+    if (!open) return
+    const handleViewport = (): void => placeTooltip()
+    window.addEventListener('resize', handleViewport)
+    window.addEventListener('scroll', handleViewport, true)
+    return () => {
+      window.removeEventListener('resize', handleViewport)
+      window.removeEventListener('scroll', handleViewport, true)
+    }
+  }, [open, placeTooltip])
 
   return (
     <>

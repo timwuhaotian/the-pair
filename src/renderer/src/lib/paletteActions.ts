@@ -1,4 +1,5 @@
 import type { Pair } from '../store/usePairStore'
+import { formatShortcutTokens } from './shortcuts'
 
 /**
  * An action the command palette (and, where applicable, the native menu bar)
@@ -11,7 +12,7 @@ export interface PaletteAction {
   labelKey: string
   /** i18n key for the group header. */
   groupKey: string
-  /** Display tokens for the shortcut hint, e.g. ["⌘", "K"]. */
+  /** Display tokens for the shortcut hint, built with `formatShortcutTokens`. */
   shortcut?: string[]
   available?: () => boolean
   run: () => void
@@ -49,7 +50,7 @@ export function buildPaletteActions(ctx: PaletteContext): PaletteAction[] {
       id: 'task.new',
       labelKey: 'palette.newTask',
       groupKey: 'palette.groups.pair',
-      shortcut: ['⌘', 'N'],
+      shortcut: formatShortcutTokens('n', ['meta']),
       available: () => selectedPair !== null,
       run: ctx.openNewTask
     },
@@ -57,7 +58,7 @@ export function buildPaletteActions(ctx: PaletteContext): PaletteAction[] {
       id: 'pair.pause',
       labelKey: 'palette.pausePair',
       groupKey: 'palette.groups.pair',
-      shortcut: ['⌘', 'P'],
+      shortcut: formatShortcutTokens('p', ['meta']),
       available: () =>
         selectedPair !== null &&
         (selectedPair.status === 'Mentoring' ||
@@ -69,7 +70,7 @@ export function buildPaletteActions(ctx: PaletteContext): PaletteAction[] {
       id: 'pair.resume',
       labelKey: 'palette.resumePair',
       groupKey: 'palette.groups.pair',
-      shortcut: ['⌘', '⇧', 'P'],
+      shortcut: formatShortcutTokens('p', ['meta', 'shift']),
       available: () => selectedPair?.status === 'Paused',
       run: ctx.resumeSelectedPair
     },
@@ -115,7 +116,7 @@ export function buildPaletteActions(ctx: PaletteContext): PaletteAction[] {
       id: 'view.toggleSidebar',
       labelKey: 'palette.toggleSidebar',
       groupKey: 'palette.groups.view',
-      shortcut: ['⌘', '⌃', 'B'],
+      shortcut: formatShortcutTokens('b', ['meta', 'ctrl']),
       run: ctx.toggleSidebar
     },
     {
@@ -128,7 +129,7 @@ export function buildPaletteActions(ctx: PaletteContext): PaletteAction[] {
       id: 'view.shortcuts',
       labelKey: 'palette.keyboardShortcuts',
       groupKey: 'palette.groups.view',
-      shortcut: ['⇧', '?'],
+      shortcut: formatShortcutTokens('?', ['shift']),
       run: ctx.openShortcuts
     },
     {

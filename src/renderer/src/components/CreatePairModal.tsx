@@ -17,7 +17,7 @@ import { derivePairNameFromDirectory } from '../lib/workspace'
 import { BranchPicker } from './BranchPicker'
 import { PresetPicker } from './PresetPicker'
 import { usePresets } from '../lib/usePresets'
-import { prependFileContext } from '../lib/fileMentions'
+import { composeFinalSpec, type SkillContexts } from '../lib/skillMentions'
 import { isTauri, tauriApi } from '../lib/tauri-api'
 import { cn } from '../lib/utils'
 import { errorCallout, fieldInput, fieldLabel, sectionLabel, warningCallout } from '../lib/ui'
@@ -79,6 +79,13 @@ function FieldLabel({
 /** What the active preset brings with it: skills it expects and its pause point. */
 export function PresetHintBar({ preset }: { preset: PairPreset }): React.ReactNode {
   const { t } = useTranslation()
+  const segments: string[] = []
+  if (preset.recommendedSkills.length > 0) {
+    segments.push(t('pickers.presetSkills', { skills: preset.recommendedSkills.join(', ') }))
+  }
+  if (preset.pauseOnIteration) {
+    segments.push(t('pickers.presetAutoPause', { count: preset.pauseOnIteration }))
+  }
   return (
     <div className={warningCallout}>
       <div className="flex items-baseline gap-1.5 state-running uppercase tracking-[0.14em]">
@@ -86,12 +93,7 @@ export function PresetHintBar({ preset }: { preset: PairPreset }): React.ReactNo
         <span>{t('modals.usingPreset', { name: preset.name })}</span>
       </div>
       <p className="mt-1 text-muted-foreground normal-case tracking-normal">
-        {preset.recommendedSkills.length > 0 && (
-          <>{t('pickers.presetSkills', { skills: preset.recommendedSkills.join(', ') })}</>
-        )}
-        {preset.pauseOnIteration && (
-          <> · {t('pickers.presetAutoPause', { count: preset.pauseOnIteration })}</>
-        )}
+        {segments.join(' · ')}
       </p>
     </div>
   )
@@ -118,6 +120,7 @@ export function CreatePairModal({ isOpen, onClose }: CreatePairModalProps): Reac
   const [mentorReasoningEffort, setMentorReasoningEffort] = useState<string | undefined>()
   const [executorReasoningEffort, setExecutorReasoningEffort] = useState<string | undefined>()
   const [fileContexts, setFileContexts] = useState<Map<string, string>>(new Map())
+  const [skillContexts, setSkillContexts] = useState<SkillContexts>(new Map())
   const [branch, setBranch] = useState<string | undefined>()
   const [useWorktree, setUseWorktree] = useState(false)
   const [planGate, setPlanGate] = useState(false)
@@ -246,7 +249,7 @@ export function CreatePairModal({ isOpen, onClose }: CreatePairModalProps): Reac
     try {
       // Wraps only if the selected preset's template isn't already in the textarea.
       let finalSpec = finalizePresetSpec(selectedPreset, appliedPreset, spec)
-      finalSpec = prependFileContext(finalSpec, fileContexts)
+      finalSpec = composeFinalSpec(finalSpec, fileContexts, skillContexts)
       await createPair({
         name,
         directory,
@@ -265,6 +268,7 @@ export function CreatePairModal({ isOpen, onClose }: CreatePairModalProps): Reac
       setScanDirectory('')
       setSpec('')
       setFileContexts(new Map())
+      setSkillContexts(new Map())
       setMentorReasoningEffort(undefined)
       setExecutorReasoningEffort(undefined)
       setBranch(undefined)
@@ -278,15 +282,22 @@ export function CreatePairModal({ isOpen, onClose }: CreatePairModalProps): Reac
     }
   }
 
-  const handleSkillSelect = (skillName: string) => {
-    const insertion = `${t('modals.loadSkill', { name: skillName })} `
-    setSpec((prev) => {
-      if (textareaRef.current) {
-        const start = textareaRef.current.selectionStart
-        return prev.slice(0, start) + insertion + prev.slice(start)
-      }
-      return insertion + prev
+  const handleSkillSelect = (skillName: string, description: string, body: string): void => {
+    setSkillContexts((prev) => {
+      const next = new Map(prev)
+      next.set(skillName, { description, body })
+      return next
     })
+    const start = textareaRef.current?.selectionStart ?? 0
+    const insertion = `${t('modals.loadSkill', { name: `/${skillName}` })} `
+    setSpec((prev) => prev.slice(0, start) + insertion + prev.slice(start))
+    setTimeout(() => {
+      const textarea = textareaRef.current
+      if (!textarea) return
+      const pos = start + insertion.length
+      textarea.focus()
+      textarea.setSelectionRange(pos, pos)
+    }, 0)
   }
 
   // A branch belongs to the repo it was picked from — drop it whenever the

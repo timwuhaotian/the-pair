@@ -183,7 +183,7 @@ export function GlassModal({
           className
         )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3">
           {header ? (
             // Bounded box: a custom header must not push the close button
             // out of the card.

@@ -212,7 +212,7 @@ export function UpdateNotification(): React.ReactNode {
     if (toastHeld) return
     const timer = setTimeout(() => clearToast(), toastType === 'error' ? 8000 : 4000)
     return () => clearTimeout(timer)
-  }, [showToast, toastType, toastHeld, clearToast])
+  }, [showToast, toastMessage, toastType, toastHeld, clearToast])
 
   const isModalVisible = shouldShowUpdateModal(showModal, phase)
   const canDismiss = canDismissUpdateModal(phase)

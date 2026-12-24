@@ -15,6 +15,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import i18n from '../../src/renderer/src/i18n.ts'
 import PairOperationsPanel from '../../src/renderer/src/components/PairOperationsPanel.tsx'
 import { InspectorSection } from '../../src/renderer/src/components/inspector/InspectorSection.tsx'
+import { InlineDiff } from '../../src/renderer/src/components/inspector/InlineDiff.tsx'
 import { usePairStore, type Pair } from '../../src/renderer/src/store/usePairStore.ts'
 import { commitPush } from './mock-ipc.ts'
 import { assertAbsent } from './assert-dom.ts'
@@ -182,6 +183,85 @@ test('Inspector: diff failures render inline under the row', async () => {
   } finally {
     window.api = originalApi
   }
+})
+
+test('Inspector: a failed diff can be retried and recovers', async () => {
+  setLocale()
+  const originalApi = window.api
+  let calls = 0
+  window.api = {
+    ...originalApi,
+    repo: {
+      ...originalApi.repo,
+      getFileDiff: async () => {
+        calls += 1
+        if (calls === 1) throw new Error('diff unavailable')
+        return '+recovered line'
+      }
+    }
+  }
+  try {
+    renderPanel(makePair())
+    fireEvent.click(screen.getByTestId('ops-file-row-src/a.ts'))
+    assert.ok(await screen.findByText(/diff unavailable/))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    assert.ok(await screen.findByText(/recovered line/))
+    assert.equal(calls, 2)
+  } finally {
+    window.api = originalApi
+  }
+})
+
+test('Inspector: re-expanding a row whose diff failed refetches instead of caching the error', async () => {
+  setLocale()
+  const originalApi = window.api
+  let calls = 0
+  window.api = {
+    ...originalApi,
+    repo: {
+      ...originalApi.repo,
+      getFileDiff: async () => {
+        calls += 1
+        if (calls === 1) throw new Error('diff unavailable')
+        return '+recovered line'
+      }
+    }
+  }
+  try {
+    renderPanel(makePair())
+    const row = screen.getByTestId('ops-file-row-src/a.ts')
+    fireEvent.click(row)
+    assert.ok(await screen.findByText(/diff unavailable/))
+    fireEvent.click(row)
+    assertAbsent(screen.queryByTestId('ops-file-diff-src/a.ts'))
+    fireEvent.click(row)
+    assert.ok(await screen.findByText(/recovered line/))
+    assert.equal(calls, 2)
+  } finally {
+    window.api = originalApi
+  }
+})
+
+test('InlineDiff: headers stay faint before the first hunk, content tones by sign', () => {
+  setLocale()
+  const diff = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1,2 +1,2 @@',
+    '--- comment out',
+    '+added line',
+    ' context line'
+  ].join('\n')
+  render(wrap(<InlineDiff diff={diff} loading={false} error={null} />))
+  assert.match(screen.getByText('--- a/src/a.ts').className, /text-muted-foreground-faint/)
+  assert.match(screen.getByText('+++ b/src/a.ts').className, /text-muted-foreground-faint/)
+  const hunk = screen.getByText('@@ -1,2 +1,2 @@')
+  assert.match(hunk.className, /text-muted-foreground/)
+  assert.doesNotMatch(hunk.className, /role-mentor/)
+  assert.match(screen.getByText('--- comment out').className, /state-error/)
+  assert.match(screen.getByText('+added line').className, /state-done/)
+  assert.match(screen.getByText('context line').className, /text-foreground\/80/)
 })
 
 test('Inspector: run-state and history sections carry status and count badges', () => {

@@ -79,7 +79,7 @@ Paths are relative to `src/renderer/src/components/` unless noted.
 | `StartupHero.tsx` / `BootSplash.tsx`                                  | Boot splash + first-run empty-state hero (model config & directory selection happen in the hub)                                         |
 | `BrandMark.tsx`                                                       | The logo artwork (two killi-family tiles, a check on each) and its launch animation, for the splash, hub and dialog headers             |
 | `ShellViews.tsx`                                                      | `ActivityView` (needs-attention + recent activity) and `InsightsView` (cross-run leaderboard)                                           |
-| `StatCards.tsx`                                                       | Hub stat cards (running/paused/finished/attention counts)                                                                               |
+| `StatCards.tsx`                                                       | Hub stat cards (total/running/paused/finished counts)                                                                                   |
 | `RecentActivityPanel.tsx`                                             | Cross-pair recent activity feed (activity section)                                                                                      |
 | `CreatePairModal.tsx`                                                 | New pair creation form (task presets via `PresetPicker.tsx`)                                                                            |
 | `PairSettingsModal.tsx`                                               | Edit existing pair settings                                                                                                             |
@@ -100,7 +100,7 @@ Paths are relative to `src/renderer/src/components/` unless noted.
 | `FileMention.tsx` / `SkillMention.tsx`                                | Renders `@file` and skill mentions in messages                                                                                          |
 | `TokenChip.tsx`                                                       | Inline per-turn token-usage chip                                                                                                        |
 | `SystemBanner.tsx` / `ShortcutsModal.tsx` / `LanguageSwitcher.tsx`    | System banners, shortcuts help modal, i18n language switch                                                                              |
-| `ErrorBoundary.tsx` / `ErrorDetailPanel.tsx`                          | Renderer crash boundary; actionable error display with retry/discard options                                                            |
+| `ErrorBoundary.tsx` / `ErrorDetailPanel.tsx`                          | Renderer crash boundary; actionable error display with a retry option                                                                   |
 | `PairOperationsPanel.tsx`                                             | Inspector: collapsible sections (models, run state, usage, files, history, timeline)                                                    |
 | `TimelinePanel.tsx` (+ `TimelineEventItem`, `TimelineIterationGroup`) | Run timeline rendering shared by inspector + console                                                                                    |
 | `inspector/InspectorSection.tsx`                                      | Collapsible section primitive with header badge + actions slots                                                                         |

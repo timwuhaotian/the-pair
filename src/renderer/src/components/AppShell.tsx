@@ -102,14 +102,19 @@ export function AppShell({
               {!collapsed && (
                 <span className="min-w-0 flex-1 truncate">{t(SECTION_LABEL_KEYS[key])}</span>
               )}
-              {!collapsed && badge !== null && badge > 0 && (
+              {badge !== null && badge > 0 && (
                 <span
                   data-testid={
                     key === 'models' ? 'shell-nav-credential-badge' : 'shell-nav-running-badge'
                   }
-                  className="shrink-0 rounded-full border border-state-running/50 bg-state-running/15 px-1.5 text-[10px] tabular-nums state-running"
+                  className={cn(
+                    'shrink-0 border border-state-running/50 bg-state-running/15 state-running',
+                    collapsed
+                      ? 'absolute right-1 top-1 h-1.5 w-1.5 rounded-full'
+                      : 'rounded-full px-1.5 text-[10px] tabular-nums'
+                  )}
                 >
-                  <span aria-hidden>{badge}</span>
+                  {!collapsed && <span aria-hidden>{badge}</span>}
                   <span className="sr-only">
                     {t(key === 'models' ? 'shell.badgeCredentials' : 'shell.badgeRunning', {
                       count: badge
@@ -117,12 +122,17 @@ export function AppShell({
                   </span>
                 </span>
               )}
-              {!collapsed && key === 'activity' && attentionCount > 0 && (
+              {key === 'activity' && attentionCount > 0 && (
                 <span
                   data-testid="shell-nav-attention-badge"
-                  className="shrink-0 rounded-full border border-state-error/50 bg-state-error/15 px-1.5 text-[10px] tabular-nums state-error"
+                  className={cn(
+                    'shrink-0 border border-state-error/50 bg-state-error/15 state-error',
+                    collapsed
+                      ? 'absolute right-1 top-1 h-1.5 w-1.5 rounded-full'
+                      : 'rounded-full px-1.5 text-[10px] tabular-nums'
+                  )}
                 >
-                  <span aria-hidden>{attentionCount}</span>
+                  {!collapsed && <span aria-hidden>{attentionCount}</span>}
                   <span className="sr-only">
                     {t('shell.badgeAttention', { count: attentionCount })}
                   </span>

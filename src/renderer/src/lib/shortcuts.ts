@@ -10,6 +10,8 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(na
 
 export const modifierLabel = isMac ? '\u2318' : 'Ctrl'
 export const shiftLabel = isMac ? '\u21E7' : 'Shift'
+export const controlLabel = isMac ? '\u2303' : 'Ctrl'
+const altLabel = isMac ? '\u2325' : 'Alt'
 
 export function matchesShortcut(e: KeyboardEvent, shortcut: ShortcutDef): boolean {
   if (e.key.toLowerCase() !== shortcut.key.toLowerCase()) return false
@@ -83,22 +85,31 @@ export function isInputFocused(e: KeyboardEvent): boolean {
 }
 
 /**
- * Break a shortcut into display tokens, e.g. ['\u2318', '\u21e7', 'P'].
+ * Break a key plus modifiers into display tokens, e.g. ['\u2318', '\u21e7', 'P'].
  * Symbol keys like "?" already imply Shift on most layouts, so the standalone
  * \u21e7 token is dropped for them to avoid redundant labels like "\u21e7?".
+ * Repeated tokens collapse into one (e.g. meta+ctrl both map to Ctrl off-mac).
  */
-export function formatShortcutParts(shortcut: ShortcutDef): string[] {
-  const isSymbolKey = shortcut.key.length === 1 && !/[a-z0-9]/i.test(shortcut.key)
+export function formatShortcutTokens(key: string, modifiers: string[]): string[] {
+  const isSymbolKey = key.length === 1 && !/[a-z0-9]/i.test(key)
   const parts: string[] = []
-  for (const mod of shortcut.modifiers) {
-    if (mod === 'meta' || mod === 'cmd' || mod === 'ctrl') parts.push(modifierLabel)
-    else if (mod === 'shift') {
-      if (!isSymbolKey) parts.push(shiftLabel)
-    } else if (mod === 'alt') parts.push(isMac ? '\u2325' : 'Alt')
+  const push = (token: string): void => {
+    if (!parts.includes(token)) parts.push(token)
   }
-  const keyLabel = shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key
+  for (const mod of modifiers) {
+    if (mod === 'meta' || mod === 'cmd') push(modifierLabel)
+    else if (mod === 'ctrl') push(controlLabel)
+    else if (mod === 'shift') {
+      if (!isSymbolKey) push(shiftLabel)
+    } else if (mod === 'alt') push(altLabel)
+  }
+  const keyLabel = key.length === 1 ? key.toUpperCase() : key
   parts.push(keyLabel)
   return parts
+}
+
+export function formatShortcutParts(shortcut: ShortcutDef): string[] {
+  return formatShortcutTokens(shortcut.key, shortcut.modifiers)
 }
 
 export function formatShortcutLabel(shortcut: ShortcutDef): string {

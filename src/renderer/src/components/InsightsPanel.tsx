@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { RotateCcw } from 'lucide-react'
 import { isTauri, tauriApi } from '../lib/tauri-api'
 import { cn } from '../lib/utils'
 import { sectionLabel } from '../lib/ui'
+import { GlassButton } from './ui/GlassButton'
 import type { InsightsSummary } from '../types'
 
 /** Hide the panel entirely until enough real runs have accumulated. */
@@ -24,6 +26,10 @@ interface InsightsPanelProps {
 export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNode {
   const { t } = useTranslation()
   const [summary, setSummary] = useState<InsightsSummary | null>(null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(() =>
+    isTauri ? 'loading' : 'ready'
+  )
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     if (!isTauri) return
@@ -32,9 +38,15 @@ export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNod
     const load = async (): Promise<void> => {
       try {
         const result = await tauriApi.insights.getSummary()
-        if (!cancelled) setSummary(result)
+        if (!cancelled) {
+          setSummary(result)
+          setStatus('ready')
+        }
       } catch (error) {
         console.warn('[InsightsPanel] Failed to load insights summary:', error)
+        // A failed background refresh keeps the data already on screen; only
+        // an empty panel turns into the failure hint.
+        if (!cancelled) setStatus((current) => (current === 'ready' ? current : 'error'))
       }
     }
 
@@ -44,7 +56,43 @@ export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNod
       cancelled = true
       clearInterval(interval)
     }
-  }, [])
+  }, [reloadKey])
+
+  const heading = <h2 className={sectionLabel}>{t('dashboard.crossRun.title')}</h2>
+
+  if (status === 'loading') {
+    return (
+      <section
+        data-testid="insights-loading"
+        className={cn('flex flex-col gap-2 px-1 py-1', className)}
+      >
+        {heading}
+        <p className="text-[13px] text-muted-foreground">{t('common.loading')}</p>
+      </section>
+    )
+  }
+
+  if (status === 'error') {
+    return (
+      <section
+        data-testid="insights-load-failed"
+        className={cn('flex flex-col gap-2 px-1 py-1', className)}
+      >
+        {heading}
+        <div className="flex items-center gap-2">
+          <p className="text-[13px] text-muted-foreground">{t('common.loadFailed')}</p>
+          <GlassButton
+            variant="ghost"
+            size="sm"
+            onClick={() => setReloadKey((key) => key + 1)}
+            icon={<RotateCcw size={11} />}
+          >
+            {t('common.retry')}
+          </GlassButton>
+        </div>
+      </section>
+    )
+  }
 
   // Cold start: don't show an empty leaderboard, but never render a blank
   // section either — tell the user what unlocks it.
@@ -54,7 +102,7 @@ export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNod
         data-testid="insights-cold-start"
         className={cn('flex flex-col gap-2 px-1 py-1', className)}
       >
-        <h2 className={sectionLabel}>{t('dashboard.crossRun.title')}</h2>
+        {heading}
         <p className="text-[13px] text-muted-foreground">
           {t('dashboard.crossRun.coldStart', {
             min: COLD_START_MIN_RUNS,
@@ -70,7 +118,7 @@ export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNod
       data-testid="insights-panel"
       className={cn('flex flex-col gap-2 px-1 py-1', className)}
     >
-      <h2 className={sectionLabel}>{t('dashboard.crossRun.title')}</h2>
+      {heading}
 
       <div className="flex items-baseline gap-2">
         <span className="text-foreground tabular-nums text-[22px] font-semibold leading-none">
@@ -85,18 +133,22 @@ export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNod
       </div>
 
       {summary.combos.length > 0 && (
-        <table className="w-full text-[12px] leading-relaxed">
+        <table className="w-full table-fixed text-[12px] leading-relaxed">
           <thead>
             <tr className="text-left text-[11px] uppercase tracking-[0.14em] text-muted-foreground-faint">
-              <th className="py-1 pr-1 font-medium">{t('dashboard.crossRun.combo')}</th>
-              <th className="py-1 pr-1 text-right font-medium">{t('dashboard.crossRun.runs')}</th>
-              <th className="py-1 pr-1 text-right font-medium">
+              <th className="w-[40%] py-1 pr-1 font-medium">{t('dashboard.crossRun.combo')}</th>
+              <th className="w-[15%] py-1 pr-1 text-right font-medium">
+                {t('dashboard.crossRun.runs')}
+              </th>
+              <th className="w-[15%] py-1 pr-1 text-right font-medium">
                 {t('dashboard.crossRun.success')}
               </th>
-              <th className="py-1 pr-1 text-right font-medium">
+              <th className="w-[15%] py-1 pr-1 text-right font-medium">
                 {t('dashboard.crossRun.avgIter')}
               </th>
-              <th className="py-1 text-right font-medium">{t('dashboard.crossRun.avgTokens')}</th>
+              <th className="w-[15%] py-1 text-right font-medium">
+                {t('dashboard.crossRun.avgTokens')}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -106,7 +158,7 @@ export function InsightsPanel({ className }: InsightsPanelProps): React.ReactNod
                 className="border-t border-border/60 text-foreground/85"
               >
                 <td
-                  className="max-w-0 truncate py-1.5 pr-1 font-mono text-[12px]"
+                  className="truncate py-1.5 pr-1 font-mono text-[12px]"
                   title={`${combo.mentorModel} + ${combo.executorModel}`}
                 >
                   <span className="role-mentor">{combo.mentorModel}</span>

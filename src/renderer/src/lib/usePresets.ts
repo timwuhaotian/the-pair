@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { PairPreset } from '../types'
+import i18n from '../i18n'
 import { getPresets } from './presetUtils'
 
 interface UsePresetsResult {
@@ -23,7 +24,7 @@ export function usePresets(): UsePresetsResult {
       const isDev = typeof import.meta.env === 'undefined' ? true : !import.meta.env.PROD
       setPresets(getPresets(isDev))
     } catch {
-      setError('Failed to load presets')
+      setError(i18n.t('common.loadFailed'))
     } finally {
       setLoading(false)
     }

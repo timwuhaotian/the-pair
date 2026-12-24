@@ -883,7 +883,7 @@ export function ModelPicker({
                       aria-label={t('pickers.searchModels')}
                       role="combobox"
                       aria-autocomplete="list"
-                      aria-expanded={filteredModels.length > 0}
+                      aria-expanded={isDropdownOpen}
                       aria-controls={listId}
                       aria-activedescendant={
                         highlightIndex >= 0 ? optionId(highlightIndex) : undefined
@@ -899,16 +899,16 @@ export function ModelPicker({
                   </div>
                 </div>
                 <div ref={listRef} className="max-h-60 overflow-y-auto scrollbar-thin p-1">
-                  {filteredModels.length === 0 ? (
-                    <div className={emptyHint}>— {t('pickers.noModels')} —</div>
-                  ) : (
-                    <div
-                      id={listId}
-                      role="listbox"
-                      aria-label={t('pickers.model')}
-                      className="space-y-px"
-                    >
-                      {filteredModels.map((model, index) => {
+                  <div
+                    id={listId}
+                    role="listbox"
+                    aria-label={t('pickers.model')}
+                    className="space-y-px"
+                  >
+                    {filteredModels.length === 0 ? (
+                      <div className={emptyHint}>— {t('pickers.noModels')} —</div>
+                    ) : (
+                      filteredModels.map((model, index) => {
                         const route = model.routes[0]
                         const isActiveModel = model.canonicalKey === currentModel?.canonicalKey
                         const highlighted = index === highlightIndex
@@ -921,7 +921,7 @@ export function ModelPicker({
                             id={optionId(index)}
                             type="button"
                             role="option"
-                            aria-selected={highlighted}
+                            aria-selected={isActiveModel}
                             tabIndex={-1}
                             onClick={() => selectModel(model)}
                             onMouseEnter={() => setActiveIndex(index)}
@@ -950,9 +950,9 @@ export function ModelPicker({
                             )}
                           </button>
                         )
-                      })}
-                    </div>
-                  )}
+                      })
+                    )}
+                  </div>
                 </div>
 
                 {/* Endpoints whose credential needs attention — the reason a

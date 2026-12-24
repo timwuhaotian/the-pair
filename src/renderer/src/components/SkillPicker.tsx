@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { Sparkles, RefreshCw, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../lib/utils'
-import { Z, emptyHint, menuItem, popoverSurface } from '../lib/ui'
+import { Z, emptyHint, errorCallout, menuItem, popoverSurface } from '../lib/ui'
+import { GlassButton } from './ui/GlassButton'
 import { IconButton } from './ui/IconButton'
 import { isImeKeyEvent } from './keyboard'
 import { scrollActiveOptionIntoView } from '../lib/listbox'
@@ -27,7 +28,7 @@ interface SkillInfo {
 
 interface SkillPickerProps {
   projectDir: string
-  onSelect: (skillName: string) => void
+  onSelect: (skillName: string, description: string, body: string) => void
 }
 
 export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.ReactNode {
@@ -35,8 +36,10 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
   const [isOpen, setIsOpen] = useState(false)
   const [skills, setSkills] = useState<SkillInfo[]>([])
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [filter, setFilter] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
+  const [pickedName, setPickedName] = useState<string | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -46,19 +49,21 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
 
   const loadSkills = async (): Promise<void> => {
     setLoading(true)
+    setLoadError(false)
     try {
       const result = await window.api.skill.discover(projectDir || undefined)
       setSkills(result)
     } catch (error) {
       console.error('Failed to discover skills:', error)
       setSkills([])
+      setLoadError(true)
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    if (isOpen && skills.length === 0 && !loading) {
+    if (isOpen && skills.length === 0 && !loading && !loadError) {
       void loadSkills()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,8 +132,18 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
     setIsOpen(false)
   }
 
-  const handleSelect = (skill: SkillInfo): void => {
-    onSelect(skill.name)
+  const handleSelect = async (skill: SkillInfo): Promise<void> => {
+    let body: string
+    try {
+      body = await window.api.skill.readContent(skill.name, projectDir || undefined)
+    } catch (error) {
+      // Skip selecting — without the body we can't safely attach context.
+      console.error('Failed to read skill content:', error)
+      closeMenu()
+      return
+    }
+    onSelect(skill.name, skill.description, body)
+    setPickedName(skill.name)
     closeMenu()
     setFilter('')
     setSelectedIndex(0)
@@ -162,7 +177,7 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
       // submit the enclosing modal form.
       e.preventDefault()
       e.stopPropagation()
-      if (filteredSkills[activeIndex]) handleSelect(filteredSkills[activeIndex])
+      if (filteredSkills[activeIndex]) void handleSelect(filteredSkills[activeIndex])
     }
   }
 
@@ -218,7 +233,7 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
                 aria-label={t('skills.search')}
                 role="combobox"
                 aria-autocomplete="list"
-                aria-expanded={filteredSkills.length > 0}
+                aria-expanded={isOpen}
                 aria-controls={listId}
                 aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
                 onChange={(e) => {
@@ -250,6 +265,21 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
                   <Loader2 size={12} className="animate-spin text-muted-foreground" />
                   {t('skills.discovering')}
                 </div>
+              ) : loadError ? (
+                <div
+                  role="alert"
+                  className={cn('m-1 flex flex-col items-start gap-1.5', errorCallout)}
+                >
+                  <span>✗ {t('common.loadFailed')}</span>
+                  <GlassButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void loadSkills()}
+                    icon={<RefreshCw size={12} />}
+                  >
+                    {t('common.retry')}
+                  </GlassButton>
+                </div>
               ) : filteredSkills.length === 0 ? (
                 <div className={emptyHint}>
                   — {filter ? t('skills.noMatch') : t('skills.empty')} —
@@ -268,11 +298,11 @@ export function SkillPicker({ projectDir, onSelect }: SkillPickerProps): React.R
                       id={optionId(index)}
                       type="button"
                       role="option"
-                      aria-selected={index === activeIndex}
+                      aria-selected={skill.name === pickedName}
                       // Focus stays in the search field; the highlighted row is
                       // its aria-activedescendant, so rows are not Tab stops.
                       tabIndex={-1}
-                      onClick={() => handleSelect(skill)}
+                      onClick={() => void handleSelect(skill)}
                       // Pointer and keyboard share one highlight: hovering moves the active row.
                       onMouseEnter={() => setSelectedIndex(index)}
                       className={cn(

@@ -89,6 +89,27 @@ test('an error toast stays for eight seconds', (t) => {
   assertAbsent(screen.queryByText('Boom'))
 })
 
+test('a second toast of the same type gets its own dismiss timer', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  useUpdateStore.setState({ showToast: true, toastMessage: 'Done', toastType: 'success' })
+  renderUpdate()
+
+  act(() => {
+    t.mock.timers.tick(3000)
+  })
+  act(() => {
+    useUpdateStore.setState({ showToast: true, toastMessage: 'Again', toastType: 'success' })
+  })
+  act(() => {
+    t.mock.timers.tick(3500)
+  })
+  assert.ok(screen.getByText('Again'), 'the second toast keeps its own four seconds')
+  act(() => {
+    t.mock.timers.tick(1000)
+  })
+  assertAbsent(screen.queryByText('Again'))
+})
+
 test('a failed check leaves a retryable button with a tooltip', () => {
   useUpdateStore.setState({ phase: 'error', message: null })
   renderControls()

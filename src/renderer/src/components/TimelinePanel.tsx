@@ -77,7 +77,7 @@ function TimelineBody({ timeline }: { timeline: TimelineData | null }): React.Re
       <div className="flex items-baseline gap-3 border-b border-border/40 px-2 py-1 text-[10px] text-muted-foreground tabular-nums">
         <span>{formatDuration(timeline.durationMs)}</span>
         <span>·</span>
-        <span>{timeline.iterations.length} iter</span>
+        <span>{t('console.iterUnit', { count: timeline.iterations.length })}</span>
         {timeline.totalOutputTokens > 0 && (
           <>
             <span>·</span>

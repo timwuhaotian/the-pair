@@ -4,6 +4,7 @@ import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { openExternalUrl } from '../lib/externalLinks'
 import { rehypeHighlight } from '../lib/rehypeHighlight'
+import { cn } from '../lib/utils'
 
 /**
  * Hoisted to module scope so the object identity stays stable across renders.
@@ -32,12 +33,25 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
   ul: ({ children }) => <ul className="mb-2 ml-1 space-y-0.5">{children}</ul>,
-  ol: ({ children }) => <ol className="mb-2 ml-1 space-y-0.5 list-decimal pl-5">{children}</ol>,
-  li: ({ children }) => (
-    <li className="leading-relaxed pl-4 relative before:absolute before:left-0 before:top-0 before:text-muted-foreground-faint before:content-['·']">
+  ol: ({ children }) => (
+    <ol className="mb-2 ml-1 space-y-0.5 list-decimal pl-5 [&>li::before]:content-none">
       {children}
-    </li>
+    </ol>
   ),
+  li: ({ children, className }) => {
+    const isTaskItem = String(className ?? '').includes('task-list-item')
+    return (
+      <li
+        className={cn(
+          'leading-relaxed pl-4 relative',
+          !isTaskItem &&
+            "before:absolute before:left-0 before:top-0 before:text-muted-foreground-faint before:content-['·']"
+        )}
+      >
+        {children}
+      </li>
+    )
+  },
   blockquote: ({ children }) => (
     <blockquote className="my-2 border-l-2 border-border pl-3 text-foreground/75">
       {children}
@@ -70,7 +84,7 @@ const MARKDOWN_COMPONENTS: Components = {
           console.error('[MarkdownContent] Failed to open link:', error)
         })
       }}
-      className="role-mentor underline underline-offset-2 hover:text-foreground"
+      className="text-muted-foreground underline underline-offset-2 hover:text-role-mentor"
     >
       {children}
     </a>

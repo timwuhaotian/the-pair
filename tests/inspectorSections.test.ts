@@ -80,6 +80,7 @@ test('recovery copy is localized', async () => {
     await readFile(new URL('../src/renderer/src/locales/en.json', import.meta.url), 'utf8')
   )
   assert.equal(typeof en.recovery.title, 'string')
-  assert.equal(typeof en.recovery.description, 'string')
+  assert.equal(typeof en.recovery.description_one, 'string')
+  assert.equal(typeof en.recovery.description_other, 'string')
   assert.equal(typeof en.common.dismiss, 'string')
 })

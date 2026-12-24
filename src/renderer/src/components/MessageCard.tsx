@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react'
+import React, { memo, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -62,6 +62,7 @@ export const MessageCard = memo(function MessageCard({
   // separate toggles in different parts of the card — combining them removes
   // that choice-paralysis without losing functionality.
   const [detailsExpanded, setDetailsExpanded] = useState(false)
+  const expandToggleRef = useRef<HTMLButtonElement>(null)
 
   const isSystem = msg.type === 'handoff'
   const isHuman = msg.from === 'human'
@@ -159,6 +160,7 @@ export const MessageCard = memo(function MessageCard({
         <div className="mb-1.5">
           <button
             type="button"
+            ref={expandToggleRef}
             onClick={() => setDetailsExpanded((v) => !v)}
             className={cn(
               'group flex items-baseline gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em]',
@@ -218,7 +220,10 @@ export const MessageCard = memo(function MessageCard({
         {bodyClipped && (
           <button
             type="button"
-            onClick={() => setDetailsExpanded(true)}
+            onClick={() => {
+              setDetailsExpanded(true)
+              expandToggleRef.current?.focus()
+            }}
             className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-background to-transparent cursor-pointer flex items-end justify-center pb-1 text-[10px] uppercase tracking-[0.14em] text-muted-foreground hover:text-foreground/80 transition-colors"
             aria-label={t('console.expand')}
           >

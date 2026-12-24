@@ -13,6 +13,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import i18n from '../../src/renderer/src/i18n.ts'
 import { SkillPicker } from '../../src/renderer/src/components/SkillPicker.tsx'
 import { GlassModal } from '../../src/renderer/src/components/ui/GlassModal.tsx'
+import { assertAbsent } from './assert-dom.ts'
 
 interface SkillRow {
   name: string
@@ -22,12 +23,16 @@ interface SkillRow {
 
 let discovered: SkillRow[] = []
 let discoveryPending = false
+let discoveryFails = false
+let skillBody = 'SKILL.md body'
 
 mockIPC((cmd) => {
   if (cmd === 'discover_skills' || cmd === 'skill_discover') {
     if (discoveryPending) return new Promise<never>(() => undefined)
+    if (discoveryFails) return Promise.reject(new Error('skill discovery failed'))
     return discovered
   }
+  if (cmd === 'skill_read_content') return skillBody
   return undefined
 })
 
@@ -43,6 +48,8 @@ afterEach(() => {
   cleanup()
   discovered = []
   discoveryPending = false
+  discoveryFails = false
+  skillBody = 'SKILL.md body'
 })
 
 test('SkillPicker: opens a dropdown with a search field and a refresh button', async () => {
@@ -75,18 +82,30 @@ test('SkillPicker: reports an empty project', async () => {
   await screen.findByText('— no skills found —')
 })
 
-test('SkillPicker: lists the discovered skills and picks one', async () => {
+test('SkillPicker: lists the discovered skills and picks one with its content', async () => {
   setLocale()
   discovered = [{ name: 'code-review', description: 'Reviews a diff', source: 'project' }]
-  const picked: string[] = []
-  render(wrap(<SkillPicker projectDir="/repo" onSelect={(name) => picked.push(name)} />))
+  skillBody = 'THE SKILL BODY'
+  const picked: Array<[string, string, string]> = []
+  render(
+    wrap(
+      <SkillPicker
+        projectDir="/repo"
+        onSelect={(...args) => {
+          picked.push(args)
+        }}
+      />
+    )
+  )
 
   fireEvent.click(screen.getByRole('button', { name: 'Add skill' }))
   await screen.findByText('code-review')
   assert.ok(screen.getByText('Reviews a diff'))
 
   fireEvent.click(screen.getByRole('option', { name: /code-review/ }))
-  await waitFor(() => assert.deepEqual(picked, ['code-review']))
+  await waitFor(() =>
+    assert.deepEqual(picked, [['code-review', 'Reviews a diff', 'THE SKILL BODY']])
+  )
 })
 
 test('SkillPicker: reports that the filter matches no skill', async () => {
@@ -143,9 +162,61 @@ test('SkillPicker: the search field is a combobox tracking the highlighted skill
 
   input.focus()
   fireEvent.keyDown(input, { key: 'Enter' })
-  assert.deepEqual(picked, ['beta'])
+  await waitFor(() => assert.deepEqual(picked, ['beta']))
   assert.ok(!screen.queryByRole('listbox'), 'menu closed')
   assert.ok(document.activeElement === trigger, 'focus went back to the trigger')
+})
+
+test('SkillPicker: a failed discovery shows a load error with a retry instead of the empty state', async () => {
+  setLocale()
+  discoveryFails = true
+  render(wrap(<SkillPicker projectDir="/repo" onSelect={() => undefined} />))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add skill' }))
+  assert.ok(await screen.findByText(`✗ ${i18n.t('common.loadFailed')}`))
+  assertAbsent(screen.queryByText(/no skills found/))
+
+  discoveryFails = false
+  discovered = [{ name: 'code-review', description: 'Reviews a diff', source: 'project' }]
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+  await screen.findByText('code-review')
+})
+
+test('SkillPicker: aria-selected marks the picked skill, not the keyboard highlight', async () => {
+  setLocale()
+  discovered = THREE_SKILLS
+  render(wrap(<SkillPicker projectDir="/repo" onSelect={() => undefined} />))
+
+  const trigger = screen.getByRole('button', { name: 'Add skill' })
+  fireEvent.click(trigger)
+  await screen.findByText('alpha')
+  const input = screen.getByRole('combobox', { name: 'Search skills…' })
+  assert.equal(input.getAttribute('aria-expanded'), 'true', 'the popup is open')
+
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  const options = screen.getAllByRole('option')
+  assert.equal(options[1].getAttribute('aria-selected'), 'false', 'the highlight is not the pick')
+
+  input.focus()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => assert.ok(!screen.queryByRole('listbox'), 'menu closed'))
+
+  fireEvent.click(trigger)
+  await screen.findByText('alpha')
+  const reopened = screen.getAllByRole('option')
+  assert.equal(reopened[1].getAttribute('aria-selected'), 'true', 'the picked skill is selected')
+  assert.equal(reopened[0].getAttribute('aria-selected'), 'false')
+})
+
+test('SkillPicker: aria-expanded tracks the popup, not the result count', async () => {
+  setLocale()
+  discovered = THREE_SKILLS
+  render(wrap(<SkillPicker projectDir="/repo" onSelect={() => undefined} />))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add skill' }))
+  const input = await screen.findByRole('combobox', { name: 'Search skills…' })
+  fireEvent.change(input, { target: { value: 'nothing-matches' } })
+  assert.equal(input.getAttribute('aria-expanded'), 'true', 'the popup is still open')
 })
 
 test('SkillPicker: inside a dialog, Tab moves within the portaled menu and out via the trigger', async () => {
