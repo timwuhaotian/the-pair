@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.8] - 2026-12-24
+
+A production-grade UI/UX polish pass across the console, hub, models, modals and design primitives.
+
+### Fixed
+
+- **Skills selected when creating or assigning a task now reach the model.** Picking a skill used to insert only a "load the skill" sentence; the SKILL.md body was never attached. Both modals now inline the skill context exactly like the console does, and switching presets no longer wipes the task you typed.
+- **The command palette no longer fires actions while typing CJK.** Confirming an IME candidate used to run the highlighted command; all pickers now ignore composition keystrokes.
+- **Transcript search and scroll behave.** A zero-match search shows a clear empty message instead of a blank transcript, closing search returns focus to its button, "Show earlier" no longer yanks the reader to the bottom when new output streams in, and filter counts match what each filter shows.
+- **Message rendering is honest and localized.** Ordered lists lost their stray `·` markers, the token chip rounds like the timeline (999k, not `1000.0k`), risk/verdict chips are localized with proper tones, and long tool lines stop overflowing narrow windows.
+- **Modals stop occluding their content.** The footer bar is opaque with a proper rule, header and body gutters align, and the skill/file buttons in the assign-task form moved out of the textarea's way.
+- **English plurals and terminology are consistent.** "2 restored pairs need…", "1 model", "1 week ago"; the hub's Finished group matches the Finished stat card; zh navigation terms agree.
+- **Failure states are distinct from empty states.** The models list, activity feed and insights leaderboard each show a retryable error instead of pretending there is no data; deleting a stored account asks for confirmation first.
+- **Keyboard and screen-reader semantics across pickers, sections and the palette.** `aria-selected` reflects the chosen value, `aria-expanded` reflects popup state, disabled controls can link an explanation, and the shortcuts sheet no longer renders `⌘⌘B`.
+
 ## [3.0.7] - 2026-12-22
 
 ### Fixed
