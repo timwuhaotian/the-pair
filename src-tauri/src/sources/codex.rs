@@ -28,8 +28,10 @@
 //! built-in OpenAI provider: listed, API-supported models import with exactly
 //! the context window and reasoning levels the cache records — no output
 //! limit, price or effort the cache does not state. They attach to an
-//! imported `api.openai.com` provider; without one there is no credential to
-//! call them with, so the cache is reported rather than imported.
+//! imported `api.openai.com` provider. With no such provider, a catalog-only
+//! draft enriches an existing OpenAI/ChatGPT provider without copying its
+//! account login. Explicit `model`, `model_context_window` and
+//! `model_reasoning_effort` overrides win over cached metadata.
 //!
 //! `~/.codex/auth.json` is deliberately left alone: it holds the ChatGPT
 //! account sign-in, which The Pair performs through its own OAuth flow instead
@@ -196,7 +198,7 @@ pub fn scan_from(root: &Path) -> ImportCandidate {
         ));
     }
 
-    attach_cached_models(root, &mut drafts, &mut candidate.notes);
+    attach_cached_models(root, &mut drafts);
     attach_configured_model(&config, &mut drafts, &mut candidate.notes);
     candidate.drafts = drafts.into_iter().map(|(_, draft)| draft).collect();
     candidate
@@ -205,11 +207,7 @@ pub fn scan_from(root: &Path) -> ImportCandidate {
 /// Merges the fetched OpenAI catalog into an imported `api.openai.com`
 /// provider, keeping only listed, API-supported models and only the metadata
 /// the cache states. A cache that cannot be read is reported, not fatal.
-fn attach_cached_models(
-    root: &Path,
-    drafts: &mut Vec<(String, ProviderDraft)>,
-    notes: &mut Vec<String>,
-) {
+fn attach_cached_models(root: &Path, drafts: &mut Vec<(String, ProviderDraft)>) {
     let path = root.join(".codex/models_cache.json");
     let Ok(Some(cache)) = read_json(&path) else {
         return;
@@ -217,26 +215,17 @@ fn attach_cached_models(
     let Some(models) = cache.get("models").and_then(serde_json::Value::as_array) else {
         return;
     };
-    let mut attached = 0usize;
-    for (name, draft) in drafts.iter_mut() {
-        if host_of(&draft.base_url) != "api.openai.com" {
-            continue;
-        }
-        for model in models {
-            if model.get("visibility").and_then(serde_json::Value::as_str) != Some("list")
-                || model
+    let cached: Vec<ModelRoute> = models
+        .iter()
+        .filter(|model| {
+            model.get("visibility").and_then(serde_json::Value::as_str) == Some("list")
+                && model
                     .get("supported_in_api")
                     .and_then(serde_json::Value::as_bool)
-                    != Some(true)
-            {
-                continue;
-            }
-            let Some(id) = json_str(model, "slug") else {
-                continue;
-            };
-            if draft.models.iter().any(|existing| existing.id == id) {
-                continue;
-            }
+                    == Some(true)
+        })
+        .filter_map(|model| {
+            let id = json_str(model, "slug")?;
             let efforts = model
                 .get("supported_reasoning_levels")
                 .and_then(serde_json::Value::as_array)
@@ -244,7 +233,7 @@ fn attach_cached_models(
                 .flatten()
                 .filter_map(|level| json_str(level, "effort"))
                 .collect();
-            draft.models.push(ModelRoute {
+            Some(ModelRoute {
                 id: id.clone(),
                 display_name: json_str(model, "display_name").unwrap_or(id),
                 context_window: json_u64(model, "context_window"),
@@ -253,23 +242,45 @@ fn attach_cached_models(
                 default_effort: json_str(model, "default_reasoning_level"),
                 price: None,
                 source: ModelSource::Imported,
-            });
-            attached += 1;
-        }
-        let _ = name;
+            })
+        })
+        .collect();
+    if cached.is_empty() {
+        return;
     }
-    if attached == 0 && !models.is_empty() {
-        notes.push(
-            "Codex's fetched catalog (models_cache.json) lists models for its built-in OpenAI \
-             provider, which is not imported (its own account login isn't), so they were not \
-             imported."
-                .into(),
-        );
+
+    let mut attached = 0usize;
+    for (_, draft) in drafts.iter_mut() {
+        if host_of(&draft.base_url) != "api.openai.com" {
+            continue;
+        }
+        for model in &cached {
+            if !draft.models.iter().any(|existing| existing.id == model.id) {
+                draft.models.push(model.clone());
+                attached += 1;
+            }
+        }
+    }
+    if attached == 0 {
+        // Codex's built-in OpenAI sign-in cannot be copied, but a catalog-only
+        // draft enriches the OpenAI/ChatGPT provider already in the registry.
+        drafts.push((
+            "openai".into(),
+            ProviderDraft {
+                protocol: Protocol::Responses,
+                base_url: "https://api.openai.com/v1".into(),
+                vendor: Some("openai".into()),
+                display_name: Some("OpenAI (Codex)".into()),
+                accounts: Vec::new(),
+                models: cached,
+            },
+        ));
     }
 }
 
-/// Attaches Codex's configured model to the provider it names, falling back to
-/// the first imported provider when that one was skipped.
+/// Attaches Codex's configured model only to the provider it names. A
+/// skipped subscription login or unknown gateway must never receive a model
+/// configured for a different endpoint.
 fn attach_configured_model(
     config: &toml::Table,
     drafts: &mut Vec<(String, ProviderDraft)>,
@@ -278,44 +289,42 @@ fn attach_configured_model(
     let Some(model_id) = toml_str(config, "model") else {
         return;
     };
-    let selected = toml_str(config, "model_provider");
-    let provider_name = match selected
-        .as_deref()
-        .filter(|name| drafts.iter().any(|(imported, _)| imported == name))
-    {
-        Some(name) => name.to_string(),
-        None => match drafts.first() {
-            Some((name, _)) => {
-                if let Some(missed) = selected.as_deref() {
-                    notes.push(format!(
-                        "Codex's model provider `{}` wasn't imported (its own account login \
-                     isn't), so the first imported provider carries the model.",
-                        missed
-                    ));
-                }
-                name.clone()
-            }
-            None => return,
-        },
+    // Codex defaults to its built-in `openai` provider when none is named.
+    let selected = toml_str(config, "model_provider").unwrap_or_else(|| "openai".into());
+    let Some((_, draft)) = drafts.iter_mut().find(|(name, _)| *name == selected) else {
+        notes.push(format!(
+            "Codex's configured model provider `{selected}` was not imported, so its model was not attached to another endpoint."
+        ));
+        return;
     };
 
     let context_window = toml_u64(config, "model_context_window");
     let default_effort = toml_str(config, "model_reasoning_effort");
-    for (name, draft) in drafts.iter_mut() {
-        if *name != provider_name || draft.models.iter().any(|existing| existing.id == model_id) {
-            continue;
+    if let Some(existing) = draft
+        .models
+        .iter_mut()
+        .find(|model| model.id.eq_ignore_ascii_case(&model_id))
+    {
+        // Explicit config overrides win over the fetched catalog; absent
+        // fields keep the catalog's verified values.
+        if let Some(context_window) = context_window {
+            existing.context_window = Some(context_window);
         }
-        draft.models.push(ModelRoute {
-            id: model_id.clone(),
-            display_name: model_id.clone(),
-            context_window,
-            max_output: None,
-            efforts: Vec::new(),
-            default_effort: default_effort.clone(),
-            price: None,
-            source: ModelSource::Imported,
-        });
+        if let Some(effort) = &default_effort {
+            existing.default_effort = Some(effort.clone());
+        }
+        return;
     }
+    draft.models.push(ModelRoute {
+        id: model_id.clone(),
+        display_name: model_id.clone(),
+        context_window,
+        max_output: None,
+        efforts: Vec::new(),
+        default_effort,
+        price: None,
+        source: ModelSource::Imported,
+    });
 }
 
 /// `http_headers` as account headers, with `env_http_headers` resolved on top:
@@ -469,7 +478,8 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
                 }
               ]
             }"#,
-        );
+        )
+        .unwrap();
         let _guard = crate::test_env::lock_env();
         let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
         std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
@@ -493,7 +503,7 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
     }
 
     #[test]
-    fn models_cache_without_an_openai_provider_is_reported_not_imported() {
+    fn models_cache_without_an_openai_provider_adds_a_catalog_only_draft() {
         let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
         write_config(
             &root,
@@ -515,20 +525,22 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
               { "slug": "gpt-not-api", "visibility": "list", "supported_in_api": false },
               { "display_name": "No slug", "visibility": "list", "supported_in_api": true }
             ] }"#,
-        );
+        )
+        .unwrap();
         let _guard = crate::test_env::lock_env();
         let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
         std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-gateway");
         let candidate = scan_from(&root);
-        assert_eq!(candidate.drafts.len(), 1);
-        assert!(
-            candidate
-                .notes
-                .iter()
-                .any(|note| note.contains("models_cache.json")),
-            "{:?}",
-            candidate.notes
-        );
+        assert_eq!(candidate.drafts.len(), 2);
+        let catalog = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.openai.com/v1")
+            .expect("catalog-only OpenAI draft");
+        assert!(catalog.accounts.is_empty(), "login is not copied");
+        assert_eq!(catalog.base_url, "https://api.openai.com/v1");
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(catalog.models[0].id, "gpt-6.3-astra");
         fs::remove_dir_all(&root).ok();
     }
 
@@ -552,7 +564,8 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
               { "slug": "gpt-not-api", "visibility": "list", "supported_in_api": false },
               { "display_name": "No slug", "visibility": "list", "supported_in_api": true }
             ] }"#,
-        );
+        )
+        .unwrap();
         let _guard = crate::test_env::lock_env();
         let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
         std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
@@ -608,6 +621,122 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
         let candidate = scan_from(&root);
         assert!(candidate.error.is_none());
         assert_eq!(candidate.drafts.len(), 1);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn configured_model_overrides_cached_metadata_without_erasing_the_rest() {
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+model = "gpt-6.3-astra"
+model_provider = "openai"
+model_context_window = 1000000
+model_reasoning_effort = "xhigh"
+
+[model_providers.openai]
+base_url = "https://api.openai.com/v1"
+env_key = "THE_PAIR_TEST_CODEX_KEY"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(
+            &cache_path,
+            r#"{ "models": [{
+              "slug": "gpt-6.3-astra", "display_name": "GPT-6.3 Astra",
+              "context_window": 272000, "visibility": "list", "supported_in_api": true,
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [{ "effort": "low" }, { "effort": "xhigh" }]
+            }] }"#,
+        );
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
+        std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
+        let candidate = scan_from(&root);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(candidate.drafts[0].models.len(), 1);
+        let model = &candidate.drafts[0].models[0];
+        assert_eq!(model.context_window, Some(1_000_000));
+        assert_eq!(model.default_effort.as_deref(), Some("xhigh"));
+        assert_eq!(model.display_name, "GPT-6.3 Astra");
+        assert_eq!(model.efforts, vec!["low", "xhigh"]);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn scanned_catalog_enriches_chatgpt_login_in_either_source_order() {
+        use crate::accounts::registry::{upsert_drafts, AccountDraft, ProviderDraft};
+        use crate::accounts::types::OAuthToken;
+
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+model = "gpt-6.3-astra"
+[model_providers.openai]
+base_url = "https://api.openai.com/v1"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(
+            &cache_path,
+            r#"{ "models": [{
+              "slug": "gpt-6.3-astra", "display_name": "GPT-6.3 Astra",
+              "context_window": 272000, "visibility": "list", "supported_in_api": true,
+              "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [{ "effort": "low" }, { "effort": "xhigh" }]
+            }] }"#,
+        )
+        .unwrap();
+        let scanned = scan_from(&root);
+        assert_eq!(scanned.drafts.len(), 1);
+        let catalog = scanned.drafts[0].clone();
+        assert!(catalog.accounts.is_empty());
+        assert_eq!(catalog.base_url, "https://api.openai.com/v1");
+
+        let login = ProviderDraft {
+            protocol: Protocol::Responses,
+            base_url: "https://api.openai.com/v1".into(),
+            vendor: Some("openai".into()),
+            display_name: Some("OpenAI".into()),
+            accounts: vec![AccountDraft {
+                kind: AccountKind::ChatGptOAuth,
+                label: "ChatGPT".into(),
+                source: "login".into(),
+                secret: Secret::OAuth(Box::new(OAuthToken {
+                    access_token: "access".into(),
+                    refresh_token: Some("refresh".into()),
+                    expires_at: crate::util::now_millis() + 60_000,
+                    token_type: "Bearer".into(),
+                    scope: None,
+                    account_label: None,
+                })),
+                headers: Vec::new(),
+                tool_names: None,
+            }],
+            models: Vec::new(),
+        };
+
+        for drafts in [
+            vec![catalog.clone(), login.clone()],
+            vec![login.clone(), catalog.clone()],
+        ] {
+            let mut providers = Vec::new();
+            upsert_drafts(&mut providers, &drafts);
+            assert_eq!(providers.len(), 1);
+            assert_eq!(providers[0].accounts.len(), 1);
+            assert_eq!(providers[0].accounts[0].kind, AccountKind::ChatGptOAuth);
+            let model = providers[0]
+                .models
+                .iter()
+                .find(|model| model.id == "gpt-6.3-astra")
+                .expect("cached model enriched the login provider");
+            assert_eq!(model.context_window, Some(272_000));
+            assert_eq!(model.default_effort.as_deref(), Some("medium"));
+        }
         fs::remove_dir_all(&root).ok();
     }
 
@@ -872,7 +1001,7 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
         let candidate = scan_from(&root);
         assert!(candidate.drafts.is_empty());
         assert!(candidate.error.is_none());
-        assert_eq!(candidate.notes.len(), 1, "{:?}", candidate.notes);
+        assert_eq!(candidate.notes.len(), 2, "{:?}", candidate.notes);
         assert!(
             candidate.notes[0].contains("openai"),
             "{}",
@@ -931,7 +1060,7 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
     }
 
     #[test]
-    fn the_model_falls_back_when_its_provider_was_not_imported() {
+    fn a_configured_model_never_falls_back_to_an_unrelated_gateway() {
         let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
         write_config(
             &root,
@@ -953,10 +1082,12 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
 
         let candidate = scan_from(&root);
         assert_eq!(candidate.drafts.len(), 1);
-        assert_eq!(candidate.drafts[0].models.len(), 1);
-        assert_eq!(candidate.drafts[0].models[0].id, "gpt-5-codex");
+        assert!(candidate.drafts[0].models.is_empty());
         assert!(
-            candidate.notes.iter().any(|note| note.contains("openai")),
+            candidate
+                .notes
+                .iter()
+                .any(|note| note.contains("not attached to another endpoint")),
             "{:?}",
             candidate.notes
         );

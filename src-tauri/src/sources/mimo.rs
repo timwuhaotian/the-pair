@@ -15,8 +15,9 @@
 //!
 //! Only an `api` credential imports: an OAuth entry holds a session, not a
 //! key The Pair could send. The base URL must be an HTTPS `xiaomimimo.com`
-//! endpoint — the Token Plan hosts the installer writes — so a malformed or
-//! redirected entry is reported rather than imported as-is. A live
+//! endpoint — the exact OpenAI-compatible URLs documented for MiMo's Token
+//! Plan and pay-as-you-go API — so a malformed or redirected entry is reported
+//! rather than imported as-is. Rejected URLs are never echoed. A live
 //! `MIMO_API_KEY` wins over the stored key, as with Claude Code, so rotating
 //! the variable keeps working. Models come from the Xiaomi preset at upsert
 //! time, like every other key-only importer.
@@ -100,10 +101,10 @@ pub fn scan_from(root: &Path, xdg_data_home: Option<&std::ffi::OsStr>) -> Import
         .and_then(|metadata| json_str(metadata, "base_url"))
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
     if !is_token_plan_url(&base_url) {
-        candidate.notes.push(format!(
-            "MiMo's stored base URL `{base_url}` is not an HTTPS xiaomimimo.com endpoint, \
-             so nothing was imported."
-        ));
+        candidate.notes.push(
+            "MiMo's stored base URL is not a documented HTTPS OpenAI-compatible endpoint, so nothing was imported."
+                .into(),
+        );
         return candidate;
     }
 
@@ -118,38 +119,14 @@ pub fn scan_from(root: &Path, xdg_data_home: Option<&std::ffi::OsStr>) -> Import
     candidate
 }
 
-/// The Token Plan endpoints the installer writes: HTTPS, on `xiaomimimo.com`
-/// or a subdomain of it.
+/// The exact OpenAI-compatible endpoints in MiMo's official Token Plan and
+/// pay-as-you-go docs. No subdomain, port, userinfo or suffix guessing: a
+/// rejected value may contain credentials, so it is never echoed.
 fn is_token_plan_url(base_url: &str) -> bool {
-    let Some(rest) = base_url.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or(rest);
-    if authority.is_empty()
-        || authority
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '@' | '?' | '#' | '\\'))
-    {
-        return false;
-    }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => {
-            if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-                return false;
-            }
-            match port.parse::<u16>() {
-                Ok(0) => return false,
-                Ok(port) => (host, Some(port)),
-                Err(_) => return false,
-            }
-        }
-        None => (authority, None),
-    };
-    if host.is_empty() || port == Some(0) {
-        return false;
-    }
-    let host = host.to_ascii_lowercase();
-    host == "xiaomimimo.com" || host.ends_with(".xiaomimimo.com")
+    matches!(
+        base_url.trim_end_matches('/'),
+        "https://api.xiaomimimo.com/v1" | "https://token-plan-cn.xiaomimimo.com/v1"
+    )
 }
 
 #[cfg(test)]
@@ -233,24 +210,45 @@ mod tests {
     }
 
     #[test]
-    fn token_plan_urls_reject_userinfo_queries_and_invalid_ports() {
+    fn only_exact_documented_endpoints_are_accepted_and_rejections_are_redacted() {
         assert!(is_token_plan_url(DEFAULT_BASE_URL));
+        assert!(is_token_plan_url("https://api.xiaomimimo.com/v1"));
         assert!(is_token_plan_url(
-            "https://token-plan-cn.xiaomimimo.com:443/v1"
+            "https://token-plan-cn.xiaomimimo.com/v1/"
         ));
-        assert!(is_token_plan_url("https://TOKEN-PLAN-CN.XIAOMIMIMO.COM/v1"));
         for url in [
             "https://evil.example/v1",
             "https://xiaomimimo.com.evil.example/v1",
             "https://evil.example/?host=.xiaomimimo.com",
-            "https://user@token-plan-cn.xiaomimimo.com/v1",
+            "https://user:secret@token-plan-cn.xiaomimimo.com/v1",
+            "https://token-plan-cn.xiaomimimo.com:443/v1",
             "https://token-plan-cn.xiaomimimo.com:0/v1",
             "https://token-plan-cn.xiaomimimo.com:99999/v1",
             "https://token-plan-cn.xiaomimimo.com:abc/v1",
+            "https://TOKEN-PLAN-CN.XIAOMIMIMO.COM/v1",
             "http://token-plan-cn.xiaomimimo.com/v1",
         ] {
             assert!(!is_token_plan_url(url), "{url}");
         }
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["MIMO_API_KEY"]);
+        std::env::remove_var("MIMO_API_KEY");
+        let home = temp_home();
+        let candidate = scan_with(
+            &home,
+            r#"{"xiaomi":{"type":"api","key":"tp-secret","metadata":{"base_url":"https://user:super-secret@evil.example/v1"}}}"#,
+            None,
+        );
+        assert!(candidate.drafts.is_empty());
+        assert!(
+            candidate
+                .notes
+                .iter()
+                .all(|note| !note.contains("super-secret")),
+            "{:?}",
+            candidate.notes
+        );
+        fs::remove_dir_all(home).ok();
     }
 
     #[test]

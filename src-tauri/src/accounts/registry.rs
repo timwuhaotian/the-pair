@@ -47,7 +47,14 @@ pub struct UpsertReport {
 /// Applies drafts to `providers` in place.
 pub fn upsert_drafts(providers: &mut Vec<Provider>, drafts: &[ProviderDraft]) -> UpsertReport {
     let mut report = UpsertReport::default();
-    for draft in drafts {
+    // Apply credential-bearing drafts first, then catalog-only enrichment.
+    // Wizard source order must not decide whether a cached catalog reaches the
+    // provider that a login draft creates later in the same import.
+    for draft in drafts
+        .iter()
+        .filter(|draft| !draft.accounts.is_empty())
+        .chain(drafts.iter().filter(|draft| draft.accounts.is_empty()))
+    {
         let base_url = normalize_base_url(&draft.base_url);
         if base_url.is_empty() {
             continue;
@@ -57,12 +64,30 @@ pub fn upsert_drafts(providers: &mut Vec<Provider>, drafts: &[ProviderDraft]) ->
         let index = match provider_position {
             Some(index) => index,
             None => {
+                // Catalog-only drafts enrich an existing login/provider; they
+                // must never create an orphan endpoint with no credential.
+                if draft.accounts.is_empty() {
+                    continue;
+                }
                 providers.push(new_provider(draft, &base_url, &id));
                 report.providers_added += 1;
                 providers.len() - 1
             }
         };
         let provider = &mut providers[index];
+
+        // Refresh existing preset rows only. A missing row may have been
+        // disabled deliberately, so a preset update must not restore it.
+        let presets = preset_models(provider.protocol, &provider.base_url);
+        for preset in presets {
+            if provider
+                .models
+                .iter()
+                .any(|model| model.id.eq_ignore_ascii_case(&preset.id))
+            {
+                merge_model(&mut provider.models, &preset);
+            }
+        }
 
         for account in &draft.accounts {
             // `kind` used to be part of the id, but the importers decide it from
@@ -137,9 +162,24 @@ fn new_provider(draft: &ProviderDraft, base_url: &str, id: &str) -> Provider {
         .or_else(|| preset.map(|preset| preset.display_name.to_string()))
         .unwrap_or_else(|| prettify_vendor(&vendor));
 
-    let mut models = preset_models(draft.protocol, base_url);
-    for model in &draft.models {
-        merge_model(&mut models, model);
+    // An import's model list is its enabled selection. When it names models,
+    // seed only those rows (plus matching preset metadata); adding every preset
+    // would resurrect models the source deliberately disabled. Empty drafts
+    // still receive the full preset catalog.
+    let mut models = if draft.models.is_empty() {
+        preset_models(draft.protocol, base_url)
+    } else {
+        draft.models.clone()
+    };
+    if !draft.models.is_empty() {
+        for preset in preset_models(draft.protocol, base_url) {
+            if models
+                .iter()
+                .any(|model| model.id.eq_ignore_ascii_case(&preset.id))
+            {
+                merge_model(&mut models, &preset);
+            }
+        }
     }
 
     Provider {
@@ -165,7 +205,16 @@ fn merge_model(existing: &mut Vec<ModelRoute>, incoming: &ModelRoute) -> bool {
     };
 
     let current = &mut existing[position];
-    if source_rank(incoming.source) > source_rank(current.source) {
+    // Manual rows are authoritative: neither imports nor presets may fill or
+    // replace their metadata. A later manual edit can still replace them.
+    if current.source == ModelSource::Manual && incoming.source != ModelSource::Manual {
+        return false;
+    }
+    if source_rank(incoming.source) > source_rank(current.source)
+        || (incoming.source == current.source && incoming.source != ModelSource::Manual)
+    {
+        // Same-source imports refresh stale metadata (limits, efforts, prices).
+        // Manual rows never take this branch, so a refresh cannot clobber them.
         let mut merged = incoming.clone();
         fill_missing(&mut merged, current);
         *current = merged;
@@ -351,7 +400,7 @@ pub fn upsert_manual(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::types::ModelPrice;
+    use crate::accounts::types::{ModelPrice, OAuthToken};
 
     fn draft(protocol: Protocol, base_url: &str, source: &str, key: &str) -> ProviderDraft {
         ProviderDraft {
@@ -627,6 +676,147 @@ mod tests {
             .find(|model| model.id == "my-finetune")
             .expect("manual model survives refresh");
         assert_eq!(kept.source, ModelSource::Manual);
+    }
+
+    #[test]
+    fn catalog_only_drafts_never_create_orphan_providers() {
+        let mut providers = Vec::new();
+        let catalog = ProviderDraft {
+            protocol: Protocol::Responses,
+            base_url: "https://api.openai.com/v1".into(),
+            vendor: Some("openai".into()),
+            display_name: None,
+            accounts: Vec::new(),
+            models: vec![model("gpt-6.3-astra", ModelSource::Imported)],
+        };
+        let report = upsert_drafts(&mut providers, &[catalog]);
+        assert!(providers.is_empty());
+        assert_eq!(report.providers_added, 0);
+        assert_eq!(report.models_added, 0);
+    }
+
+    #[test]
+    fn first_import_does_not_seed_models_the_source_disabled() {
+        let mut providers = Vec::new();
+        let mut selected = draft(Protocol::OpenAiChat, "https://api.x.ai/v1", "env", "k");
+        selected.models = vec![model("grok-4-fast", ModelSource::Imported)];
+        upsert_drafts(&mut providers, &[selected]);
+        assert_eq!(providers[0].models.len(), 1);
+        assert_eq!(providers[0].models[0].id, "grok-4-fast");
+    }
+
+    #[test]
+    fn preset_refresh_does_not_restore_disabled_models_or_touch_manual_metadata() {
+        let mut providers = Vec::new();
+        let mut first = draft(Protocol::OpenAiChat, "https://api.x.ai/v1", "env", "k");
+        let mut manual = model("grok-code-fast-1", ModelSource::Manual);
+        manual.context_window = Some(1234);
+        manual.efforts = vec!["custom".into()];
+        first.models = vec![manual];
+        upsert_drafts(&mut providers, &[first]);
+        // Simulate disabling the other seeded model by removing its row.
+        providers[0]
+            .models
+            .retain(|model| model.source == ModelSource::Manual);
+
+        let mut imported = draft(Protocol::OpenAiChat, "https://api.x.ai/v1", "grok", "k");
+        imported.models = vec![model("grok-code-fast-1", ModelSource::Imported)];
+        upsert_drafts(&mut providers, &[imported]);
+
+        assert_eq!(providers[0].models.len(), 1, "disabled preset stays absent");
+        let manual = &providers[0].models[0];
+        assert_eq!(manual.source, ModelSource::Manual);
+        assert_eq!(manual.context_window, Some(1234));
+        assert_eq!(manual.efforts, vec!["custom"]);
+    }
+
+    #[test]
+    fn catalog_only_drafts_enrich_existing_chatgpt_accounts() {
+        let mut providers = Vec::new();
+        let account = AccountDraft {
+            kind: AccountKind::ChatGptOAuth,
+            label: "ChatGPT".into(),
+            source: "login".into(),
+            secret: Secret::OAuth(Box::new(OAuthToken {
+                access_token: "access".into(),
+                refresh_token: Some("refresh".into()),
+                expires_at: crate::util::now_millis() + 60_000,
+                token_type: "Bearer".into(),
+                scope: None,
+                account_label: None,
+            })),
+            headers: Vec::new(),
+            tool_names: None,
+        };
+        let mut existing = draft(
+            Protocol::Responses,
+            "https://api.openai.com/v1",
+            "login",
+            "",
+        );
+        existing.accounts = vec![account];
+        upsert_drafts(&mut providers, &[existing]);
+        let account_id = providers[0].accounts[0].id.clone();
+
+        let catalog = ProviderDraft {
+            protocol: Protocol::Responses,
+            base_url: "https://api.openai.com/v1".into(),
+            vendor: Some("openai".into()),
+            display_name: None,
+            accounts: Vec::new(),
+            models: vec![model("gpt-6.3-astra", ModelSource::Imported)],
+        };
+        upsert_drafts(&mut providers, &[catalog]);
+
+        assert_eq!(providers[0].accounts.len(), 1);
+        assert_eq!(providers[0].accounts[0].id, account_id);
+        assert_eq!(providers[0].accounts[0].kind, AccountKind::ChatGptOAuth);
+        assert!(providers[0]
+            .models
+            .iter()
+            .any(|model| model.id == "gpt-6.3-astra"));
+    }
+
+    #[test]
+    fn same_source_refresh_updates_stale_imported_metadata_but_not_manual_rows() {
+        let mut providers = Vec::new();
+        let mut first = draft(
+            Protocol::OpenAiChat,
+            "https://llm.internal.example/v1",
+            "codex",
+            "k",
+        );
+        let mut stale = model("gpt-6.3-astra", ModelSource::Imported);
+        stale.context_window = Some(128_000);
+        stale.efforts = vec!["low".into()];
+        first.models = vec![stale, model("my-finetune", ModelSource::Manual)];
+        upsert_drafts(&mut providers, &[first]);
+
+        let mut refresh = draft(
+            Protocol::OpenAiChat,
+            "https://llm.internal.example/v1",
+            "codex",
+            "k",
+        );
+        let mut fresh = model("gpt-6.3-astra", ModelSource::Imported);
+        fresh.context_window = Some(272_000);
+        fresh.efforts = vec!["low".into(), "xhigh".into()];
+        refresh.models = vec![fresh, model("my-finetune", ModelSource::Imported)];
+        upsert_drafts(&mut providers, &[refresh]);
+
+        let updated = providers[0]
+            .models
+            .iter()
+            .find(|model| model.id == "gpt-6.3-astra")
+            .unwrap();
+        assert_eq!(updated.context_window, Some(272_000));
+        assert_eq!(updated.efforts, vec!["low", "xhigh"]);
+        let manual = providers[0]
+            .models
+            .iter()
+            .find(|model| model.id == "my-finetune")
+            .unwrap();
+        assert_eq!(manual.source, ModelSource::Manual);
     }
 
     #[test]

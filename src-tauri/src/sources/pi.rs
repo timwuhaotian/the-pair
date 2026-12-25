@@ -109,7 +109,7 @@ pub fn scan_from(home: &Path) -> ImportCandidate {
     let config = if config.is_null() {
         synthesized_providers(&catalog, &mut candidate.notes)
     } else {
-        config
+        merge_catalog_providers(config, &catalog, &mut candidate.notes)
     };
     let (drafts, notes) = scan_pi_shape(
         "pi",
@@ -129,37 +129,35 @@ pub fn scan_from(home: &Path) -> ImportCandidate {
 /// provider pi ships a built-in endpoint for. Unknown ids are left out and
 /// reported: without pi's own registry there is no endpoint to guess, and a
 /// wrong one would only fail every request while looking ready.
+const BUILTIN_PROVIDERS: &[(&str, &str, &str)] = &[
+    // name, wire api, base URL (pi 1.11 bundled provider definitions)
+    (
+        "anthropic",
+        "anthropic-messages",
+        "https://api.anthropic.com",
+    ),
+    ("openai", "openai-responses", "https://api.openai.com/v1"),
+    ("zai", "openai", "https://api.z.ai/api/coding/paas/v4"),
+    (
+        "xiaomi-token-plan-cn",
+        "openai",
+        "https://token-plan-cn.xiaomimimo.com/v1",
+    ),
+];
+
 fn synthesized_providers(
     catalog: &serde_json::Value,
     notes: &mut Vec<String>,
 ) -> serde_json::Value {
-    const BUILTIN: &[(&str, &str, &str)] = &[
-        // name, wire api, base URL
-        (
-            "anthropic",
-            "anthropic-messages",
-            "https://api.anthropic.com",
-        ),
-        ("openai", "openai-responses", "https://api.openai.com/v1"),
-        ("zai", "openai", "https://api.z.ai/api/paas/v4"),
-        (
-            "xiaomi-token-plan-cn",
-            "openai",
-            "https://token-plan-cn.xiaomimimo.com/v1",
-        ),
-    ];
     let Some(catalog) = catalog.as_object() else {
         return serde_json::Value::Null;
     };
     let mut providers = serde_json::Map::new();
     let mut unknown = Vec::new();
     for name in catalog.keys() {
-        match BUILTIN.iter().find(|(known, _, _)| *known == name.as_str()) {
-            Some((_, api, base_url)) => {
-                providers.insert(
-                    name.clone(),
-                    serde_json::json!({ "api": api, "baseUrl": base_url }),
-                );
+        match builtin_provider(name) {
+            Some(provider) => {
+                providers.insert(name.clone(), provider);
             }
             None => unknown.push(name.clone()),
         }
@@ -171,6 +169,110 @@ fn synthesized_providers(
         ));
     }
     serde_json::json!({ "providers": providers })
+}
+
+fn builtin_provider(name: &str) -> Option<serde_json::Value> {
+    let (_, api, base_url) = BUILTIN_PROVIDERS
+        .iter()
+        .find(|(known, _, _)| *known == name)?;
+    Some(serde_json::json!({ "api": api, "baseUrl": base_url }))
+}
+
+/// Adds known built-in catalog providers missing from an explicit
+/// `models.json`. Explicit custom entries always win, so mixed custom/built-in
+/// installs import both without a synthesized endpoint replacing user config.
+fn merge_catalog_providers(
+    config: serde_json::Value,
+    catalog: &serde_json::Value,
+    notes: &mut Vec<String>,
+) -> serde_json::Value {
+    let synthesized = synthesized_providers(catalog, notes);
+    let Some(mut explicit) = config
+        .get("providers")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+    else {
+        return config;
+    };
+    let empty = serde_json::Map::new();
+    let extra = synthesized
+        .get("providers")
+        .and_then(serde_json::Value::as_object)
+        .unwrap_or(&empty);
+    for (name, provider) in extra {
+        match explicit.get_mut(name) {
+            Some(existing) => {
+                // A partial override (for example only `models`) inherits the
+                // built-in endpoint and API, never the other way around.
+                if let (Some(existing), Some(defaults)) =
+                    (existing.as_object_mut(), provider.as_object())
+                {
+                    for (field, value) in defaults {
+                        existing
+                            .entry(field.clone())
+                            .or_insert_with(|| value.clone());
+                    }
+                }
+            }
+            None => {
+                explicit.insert(name.clone(), provider.clone());
+            }
+        }
+    }
+    for (name, _, _) in BUILTIN_PROVIDERS {
+        let Some(defaults) = builtin_provider(name) else {
+            continue;
+        };
+        if let Some(existing) = explicit
+            .get_mut(*name)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for (field, value) in defaults.as_object().into_iter().flatten() {
+                existing
+                    .entry(field.clone())
+                    .or_insert_with(|| value.clone());
+            }
+        }
+    }
+    // Unknown custom providers must name their endpoint. Falling back to
+    // OpenAI's default would send their credentials to the wrong host.
+    let mut endpointless = Vec::new();
+    explicit.retain(|name, provider| {
+        if json_str(provider, "baseUrl").is_some()
+            || provider_has_model_endpoint(provider)
+            || catalog.get(name).is_some_and(provider_has_model_endpoint)
+            // Unsupported native APIs are skipped later with their specific
+            // protocol note; they must not be misreported as endpointless.
+            || json_str(provider, "api").as_deref() == Some("google-generative-ai")
+        {
+            return true;
+        }
+        endpointless.push(name.clone());
+        false
+    });
+    if !endpointless.is_empty() {
+        notes.push(format!(
+            "Skipped pi providers with no baseURL and no known built-in endpoint: {}",
+            endpointless.join(", ")
+        ));
+    }
+    let mut config = config;
+    if let Some(providers) = config
+        .get_mut("providers")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        *providers = explicit;
+    }
+    config
+}
+
+fn provider_has_model_endpoint(provider: &serde_json::Value) -> bool {
+    provider
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|model| json_str(model, "baseUrl").is_some())
 }
 
 /// A companion file that may legitimately be absent: a missing one reads as
@@ -625,7 +727,7 @@ mod tests {
         let zai = candidate
             .drafts
             .iter()
-            .find(|draft| draft.base_url == "https://api.z.ai/api/paas/v4")
+            .find(|draft| draft.base_url == "https://api.z.ai/api/coding/paas/v4")
             .expect("zai draft");
         assert_eq!(zai.models.len(), 1);
         assert_eq!(zai.models[0].context_window, Some(1_000_000));
@@ -642,6 +744,100 @@ mod tests {
             "{:?}",
             candidate.notes
         );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn partial_builtin_overrides_inherit_missing_endpoint_and_api() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[(
+                ".pi/agent/models.json",
+                r#"{ "providers": {
+                  "zai": {
+                    "apiKey": "zai-key",
+                    "models": [{ "id": "glm-5.3" }]
+                  }
+                } }"#,
+            )],
+        );
+        let candidate = scan_home(&root);
+        assert_eq!(candidate.drafts.len(), 1, "{:?}", candidate.drafts);
+        assert_eq!(
+            candidate.drafts[0].base_url,
+            "https://api.z.ai/api/coding/paas/v4"
+        );
+        assert_eq!(candidate.drafts[0].protocol, Protocol::OpenAiChat);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn unknown_providers_without_an_endpoint_are_not_defaulted_to_openai() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[(
+                ".pi/agent/models.json",
+                r#"{ "providers": {
+                  "custom": {
+                    "api": "openai",
+                    "apiKey": "custom-key",
+                    "models": [{ "id": "custom-model" }]
+                  }
+                } }"#,
+            )],
+        );
+        let candidate = scan_home(&root);
+        assert!(candidate.drafts.is_empty());
+        assert!(
+            candidate
+                .notes
+                .iter()
+                .any(|note| note.contains("custom") && note.contains("baseURL")),
+            "{:?}",
+            candidate.notes
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn mixed_custom_and_builtin_catalog_providers_are_both_imported() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[
+                (
+                    ".pi/agent/models.json",
+                    r#"{ "providers": {
+                      "custom": {
+                        "api": "openai",
+                        "baseUrl": "https://llm.custom.example/v1",
+                        "apiKey": "custom-key",
+                        "models": [{ "id": "custom-model" }]
+                      }
+                    } }"#,
+                ),
+                (
+                    ".pi/agent/models-store.json",
+                    r#"{ "zai": { "models": [{ "id": "glm-5.3" }] } }"#,
+                ),
+                (
+                    ".pi/agent/auth.json",
+                    r#"{ "zai": { "type": "api", "key": "zai-key" } }"#,
+                ),
+            ],
+        );
+        let candidate = scan_home(&root);
+        assert_eq!(candidate.drafts.len(), 2, "{:?}", candidate.drafts);
+        assert!(candidate
+            .drafts
+            .iter()
+            .any(|draft| draft.base_url == "https://llm.custom.example/v1"));
+        assert!(candidate
+            .drafts
+            .iter()
+            .any(|draft| { draft.base_url == "https://api.z.ai/api/coding/paas/v4" }));
         fs::remove_dir_all(&root).ok();
     }
 

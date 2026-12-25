@@ -108,16 +108,22 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
     let mut signed_in = Vec::new();
     let mut keyless = Vec::new();
     let mut unreadable_keys = Vec::new();
+    let mut unknown_endpoints = Vec::new();
 
     for (name, provider) in providers {
         let package = json_str(provider, "package").or_else(|| json_str(provider, "npm"));
-        let base_url = settings_of(provider)
-            .and_then(|settings| json_str(settings, "baseURL"))
-            .unwrap_or_else(|| {
-                wire_protocol(package.as_deref(), "")
-                    .default_base_url()
-                    .to_string()
-            });
+        let explicit_url = settings_of(provider).and_then(|settings| json_str(settings, "baseURL"));
+        let canonical = json_str(provider, "canonical");
+        let base_url = match explicit_url {
+            Some(url) => url,
+            None => match builtin_endpoint(name, canonical.as_deref()) {
+                Some(url) => url.to_string(),
+                None => {
+                    unknown_endpoints.push(name.clone());
+                    continue;
+                }
+            },
+        };
         let protocol = wire_protocol(package.as_deref(), &base_url);
         let Some(secret) = credential(provider, &auth, name, &mut unreadable_keys) else {
             if is_oauth_signin(&auth, name) {
@@ -145,6 +151,12 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
         ));
     }
 
+    if !unknown_endpoints.is_empty() {
+        candidate.notes.push(format!(
+            "Skipped providers with no configured baseURL and no known built-in endpoint: {}",
+            unknown_endpoints.join(", ")
+        ));
+    }
     if !signed_in.is_empty() {
         candidate.notes.push(format!(
             "Skipped providers opencode signs into with its own account (no API key to import): {}",
@@ -173,15 +185,7 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
         // draft carries, so the configured name may match either.
         let imported = drafts.iter().any(|(name, draft)| {
             (provider_name.is_empty() || name == provider_name)
-                && draft.models.iter().any(|model| {
-                    model.id == model_id
-                        || providers
-                            .get(name)
-                            .and_then(|provider| provider.get("models"))
-                            .and_then(serde_json::Value::as_object)
-                            .map(|map| map.get(model_id).is_some())
-                            .unwrap_or(false)
-                })
+                && configured_model_imported(providers.get(name), model_id, draft)
         });
         if !imported {
             candidate.notes.push(format!(
@@ -286,6 +290,56 @@ fn is_oauth_signin(auth: &serde_json::Value, name: &str) -> bool {
         .is_some_and(|kind| kind != "api")
 }
 
+fn configured_model_imported(
+    provider: Option<&serde_json::Value>,
+    configured_id: &str,
+    draft: &ProviderDraft,
+) -> bool {
+    let Some(entry) = provider
+        .and_then(|provider| provider.get("models"))
+        .and_then(serde_json::Value::as_object)
+        .and_then(|models| models.get(configured_id))
+    else {
+        return draft.models.iter().any(|model| model.id == configured_id);
+    };
+    if entry
+        .get("disabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+        || entry
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|kind| kind != "chat")
+    {
+        return false;
+    }
+    let imported_id = json_str(entry, "modelID");
+    draft
+        .models
+        .iter()
+        .any(|model| model.id == imported_id.as_deref().unwrap_or(configured_id))
+}
+
+/// Endpoints OpenCode's built-in provider catalog uses. Custom providers
+/// must name `settings.baseURL`; guessing OpenAI for them would silently send
+/// their credentials to the wrong host.
+fn builtin_endpoint(name: &str, canonical: Option<&str>) -> Option<&'static str> {
+    match canonical.unwrap_or(name) {
+        "openai" => Some("https://api.openai.com/v1"),
+        "anthropic" => Some("https://api.anthropic.com"),
+        "google" => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+        "xai" => Some("https://api.x.ai/v1"),
+        "openrouter" => Some("https://openrouter.ai/api/v1"),
+        "deepseek" => Some("https://api.deepseek.com"),
+        "moonshot" => Some("https://api.moonshot.cn/v1"),
+        "groq" => Some("https://api.groq.com/openai/v1"),
+        "mistral" => Some("https://api.mistral.ai/v1"),
+        "zai" => Some("https://api.z.ai/api/paas/v4"),
+        "xiaomi-token-plan-cn" => Some("https://token-plan-cn.xiaomimimo.com/v1"),
+        _ => None,
+    }
+}
+
 /// The provider's `settings` (2.x) or `options` (1.x) object.
 fn settings_of(provider: &serde_json::Value) -> Option<&serde_json::Value> {
     provider.get("settings").or_else(|| provider.get("options"))
@@ -295,17 +349,29 @@ fn settings_of(provider: &serde_json::Value) -> Option<&serde_json::Value> {
 /// the protocol in their path; the 1.x AI SDK packages do the same; anything
 /// else falls back to the endpoint's host.
 fn wire_protocol(package: Option<&str>, base_url: &str) -> Protocol {
-    let kind = match package {
-        Some("@ai-sdk/anthropic") | Some("@opencode/ai/providers/anthropic") => "anthropic",
+    // Explicit Chat/Responses runtimes override host heuristics: an OpenAI
+    // chat-completions package must stay chat even at api.openai.com.
+    match package {
+        Some("@opencode/ai/providers/openai/chat")
+        | Some("@opencode/ai/providers/openai-compatible/chat") => return Protocol::OpenAiChat,
         Some("@opencode/ai/providers/openai/responses")
-        | Some("@opencode/ai/providers/openai-compatible/responses") => "responses",
+        | Some("@opencode/ai/providers/openai-compatible/responses") => {
+            return Protocol::Responses;
+        }
+        _ => {}
+    }
+    let kind = match package {
+        Some("@ai-sdk/anthropic")
+        | Some("@opencode/ai/providers/anthropic")
+        | Some("@opencode/ai/providers/anthropic-compatible") => "anthropic",
         Some(
             "@ai-sdk/openai"
             | "@ai-sdk/openai-compatible"
             | "@opencode/ai/providers/openai"
-            | "@opencode/ai/providers/openai/chat"
             | "@opencode/ai/providers/openai-compatible"
-            | "@opencode/ai/providers/openai-compatible/chat",
+            | "@opencode/ai/providers/google"
+            | "@opencode/ai/providers/xai"
+            | "@opencode/ai/providers/openrouter",
         ) => "openai",
         _ => "",
     };
@@ -405,6 +471,17 @@ fn push_models(provider: &serde_json::Value, out: &mut Vec<ModelRoute>) {
 /// Keeps the first entry for an id, since the array form can repeat one.
 /// The entry's `modelID` is the id sent upstream, so it wins over the key.
 fn push_model(out: &mut Vec<ModelRoute>, id: &str, model: &serde_json::Value) {
+    if model
+        .get("disabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+        || model
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|kind| kind != "chat")
+    {
+        return;
+    }
     let id = json_str(model, "modelID").unwrap_or_else(|| id.to_string());
     let route = ModelRoute {
         id: id.clone(),
@@ -658,6 +735,118 @@ mod tests {
     }
 
     #[test]
+    fn builtin_endpoints_resolve_and_unknown_custom_providers_are_skipped() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              "providers": {
+                "anthropic": { "package": "@opencode/ai/providers/anthropic", "settings": { "apiKey": "sk-ant" } },
+                "xai": { "package": "@opencode/ai/providers/xai", "settings": { "apiKey": "sk-xai" } },
+                "unknown": { "package": "@opencode/ai/providers/openai-compatible", "settings": { "apiKey": "sk-custom" } }
+              }
+            }"#,
+        );
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert_eq!(candidate.drafts.len(), 2);
+        let anthropic = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.anthropic.com")
+            .unwrap();
+        assert_eq!(anthropic.protocol, Protocol::Anthropic);
+        let xai = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.x.ai/v1")
+            .unwrap();
+        assert_eq!(xai.protocol, Protocol::OpenAiChat);
+        assert!(
+            candidate
+                .notes
+                .iter()
+                .any(|note| note.contains("unknown") && note.contains("baseURL")),
+            "{:?}",
+            candidate.notes
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn disabled_and_non_chat_models_are_not_imported() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              "model": "acme/embedding",
+              "providers": {
+                "acme": {
+                  "package": "@opencode/ai/providers/openai-compatible",
+                  "settings": { "baseURL": "https://llm.acme.example/v1", "apiKey": "sk-acme" },
+                  "models": {
+                    "chat": {},
+                    "disabled": { "disabled": true },
+                    "embedding": { "type": "embedding" },
+                    "image": { "type": "image" }
+                  }
+                }
+              }
+            }"#,
+        );
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(candidate.drafts[0].models.len(), 1);
+        assert_eq!(candidate.drafts[0].models[0].id, "chat");
+        assert!(
+            candidate
+                .notes
+                .iter()
+                .any(|note| note.contains("acme/embedding")),
+            "{:?}",
+            candidate.notes
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn explicit_chat_and_responses_packages_override_host_heuristics() {
+        assert_eq!(
+            wire_protocol(
+                Some("@opencode/ai/providers/openai/chat"),
+                "https://api.openai.com/v1"
+            ),
+            Protocol::OpenAiChat
+        );
+        assert_eq!(
+            wire_protocol(
+                Some("@opencode/ai/providers/openai/responses"),
+                "https://llm.custom.example/v1"
+            ),
+            Protocol::Responses
+        );
+    }
+
+    #[test]
+    fn anthropic_compatible_packages_use_the_anthropic_protocol() {
+        assert_eq!(
+            wire_protocol(
+                Some("@opencode/ai/providers/anthropic-compatible"),
+                "https://llm.anthropic.example/v1"
+            ),
+            Protocol::Anthropic
+        );
+        assert_eq!(
+            wire_protocol(
+                Some("@opencode/ai/providers/google"),
+                "https://google.example/v1"
+            ),
+            Protocol::OpenAiChat
+        );
+    }
+
+    #[test]
     fn a_config_key_wins_over_the_one_in_auth_json() {
         let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
         let (config_path, auth_path) = paths(&root);
@@ -783,7 +972,7 @@ mod tests {
             &config_path,
             r#"{
               "provider": {
-                "opencode": { "npm": "@opencode-ai/sdk", "models": { "big-pickle": {} } },
+                "opencode": { "npm": "@opencode-ai/sdk", "models": { "big-pickle": {} }, "options": { "baseURL": "https://opencode.ai" } },
                 "moonshot": {
                   "npm": "@ai-sdk/openai-compatible",
                   "models": { "kimi-k2": {} },

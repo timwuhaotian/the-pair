@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.10] - 2026-12-25
+
+Hardens model discovery and registry refreshes across Pi, OpenCode, Codex and MiMo.
+
+### Fixed
+
+- **Pi partial overrides and mixed configurations import correctly.** Built-in providers inherit missing API/endpoint fields without overriding explicit settings; unknown providers without an endpoint are skipped instead of being sent to OpenAI. Z.ai uses Pi's coding endpoint.
+- **OpenCode protocol and model selection follow 2.x definitions.** Explicit Chat and Responses packages win over host heuristics, Anthropic-compatible providers use the Anthropic protocol, and disabled or non-chat models stay out of imports.
+- **Codex catalogs enrich the real ChatGPT/OpenAI provider without creating orphans.** Catalog-only drafts apply after credential-bearing drafts regardless of source order, and configured models never fall back to unrelated gateways.
+- **Registry refreshes preserve user choices.** Manual model metadata is authoritative, disabled models are not restored by preset refreshes, and first imports seed only the source's enabled model selection.
+- **MiMo accepts only documented endpoints.** Exact OpenAI-compatible API and Token Plan URLs are allowed; rejected URLs are validated without echoing embedded credentials.
+
 ## [3.0.9] - 2026-12-25
 
 Model discovery now follows the latest Pi, Codex, OpenCode and MiMo CLI formats.
