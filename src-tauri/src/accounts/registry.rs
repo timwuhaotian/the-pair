@@ -591,6 +591,45 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_an_existing_provider_keeps_manual_models() {
+        let mut providers = Vec::new();
+        upsert_drafts(
+            &mut providers,
+            &[draft(
+                Protocol::OpenAiChat,
+                "https://llm.internal.example/v1",
+                "env",
+                "k",
+            )],
+        );
+        let mut manual = draft(
+            Protocol::OpenAiChat,
+            "https://llm.internal.example/v1",
+            "manual",
+            "k",
+        );
+        manual.models = vec![model("my-finetune", ModelSource::Manual)];
+        upsert_drafts(&mut providers, &[manual]);
+
+        let mut refresh = draft(
+            Protocol::OpenAiChat,
+            "https://llm.internal.example/v1",
+            "codex",
+            "k",
+        );
+        refresh.models = vec![model("gpt-6.3-astra", ModelSource::Imported)];
+        let report = upsert_drafts(&mut providers, &[refresh]);
+
+        assert_eq!(report.models_added, 1);
+        let kept = providers[0]
+            .models
+            .iter()
+            .find(|model| model.id == "my-finetune")
+            .expect("manual model survives refresh");
+        assert_eq!(kept.source, ModelSource::Manual);
+    }
+
+    #[test]
     fn env_account_without_a_variable_needs_a_key() {
         let mut providers = Vec::new();
         let _guard = crate::test_env::lock_env();

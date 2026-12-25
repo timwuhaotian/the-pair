@@ -306,16 +306,89 @@ pub const PRESETS: &[Preset] = &[
         display_name: "Z.ai (GLM)",
         hosts: &["api.z.ai", "open.bigmodel.cn"],
         protocol: Protocol::OpenAiChat,
-        models: &[ModelSeed {
-            id: "glm-4.6",
-            display_name: "GLM-4.6",
-            context_window: 200_000,
-            max_output: 32_000,
-            efforts: NO_EFFORTS,
-            default_effort: None,
-            input_per_million: Some(0.6),
-            output_per_million: Some(2.2),
-        }],
+        // glm-5.3 / glm-5-turbo limits are pi's models-store catalog values;
+        // unlisted models (glm-5.1) stay out rather than guessed.
+        models: &[
+            ModelSeed {
+                id: "glm-5.3",
+                display_name: "GLM-5.3",
+                context_window: 1_000_000,
+                max_output: 131_072,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: None,
+                output_per_million: None,
+            },
+            ModelSeed {
+                id: "glm-5-turbo",
+                display_name: "GLM-5-Turbo",
+                context_window: 200_000,
+                max_output: 131_072,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: None,
+                output_per_million: None,
+            },
+            ModelSeed {
+                id: "glm-4.6",
+                display_name: "GLM-4.6",
+                context_window: 200_000,
+                max_output: 32_000,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: Some(0.6),
+                output_per_million: Some(2.2),
+            },
+        ],
+    },
+    Preset {
+        vendor: "xiaomi",
+        display_name: "Xiaomi (MiMo)",
+        hosts: &["xiaomimimo.com"],
+        protocol: Protocol::OpenAiChat,
+        // Limits are pi's models-store catalog values for the Token Plan.
+        models: &[
+            ModelSeed {
+                id: "mimo-v2.6-pro",
+                display_name: "MiMo-V2.6-Pro",
+                context_window: 1_048_576,
+                max_output: 131_072,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: None,
+                output_per_million: None,
+            },
+            ModelSeed {
+                id: "mimo-v2.6-flash",
+                display_name: "MiMo-V2.6-Flash",
+                context_window: 1_048_576,
+                max_output: 131_072,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: None,
+                output_per_million: None,
+            },
+            ModelSeed {
+                id: "mimo-v2.5-pro",
+                display_name: "MiMo-V2.5-Pro",
+                context_window: 1_048_576,
+                max_output: 131_072,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: None,
+                output_per_million: None,
+            },
+            ModelSeed {
+                id: "mimo-v2.5",
+                display_name: "MiMo-V2.5",
+                context_window: 1_048_576,
+                max_output: 131_072,
+                efforts: NO_EFFORTS,
+                default_effort: None,
+                input_per_million: None,
+                output_per_million: None,
+            },
+        ],
     },
 ];
 
@@ -449,6 +522,31 @@ mod tests {
             "https://opencode.ai/inference/go/openai/v1"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn xiaomi_token_plan_matches_and_seeds_mimo_models() {
+        let preset = preset_for(
+            Protocol::OpenAiChat,
+            "https://token-plan-cn.xiaomimimo.com/v1",
+        )
+        .unwrap();
+        assert_eq!(preset.vendor, "xiaomi");
+        let models = preset_models(
+            Protocol::OpenAiChat,
+            "https://token-plan-cn.xiaomimimo.com/v1",
+        );
+        assert!(models.iter().any(|m| m.id == "mimo-v2.6-pro"));
+        assert!(models.iter().any(|m| m.id == "mimo-v2.5"));
+        assert!(models.iter().all(|m| m.price.is_none()));
+    }
+
+    #[test]
+    fn zai_seeds_catalog_verified_glm_models() {
+        let models = preset_models(Protocol::OpenAiChat, "https://api.z.ai/api/paas/v4");
+        assert!(models.iter().any(|m| m.id == "glm-5.3"));
+        assert!(models.iter().any(|m| m.id == "glm-5-turbo"));
+        assert!(!models.iter().any(|m| m.id == "glm-5.1"));
     }
 
     #[test]

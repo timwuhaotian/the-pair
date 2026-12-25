@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.9] - 2026-12-25
+
+Model discovery now follows the latest Pi, Codex, OpenCode and MiMo CLI formats.
+
+### Fixed
+
+- **Pi installs without `models.json` import correctly.** Catalog providers, login keys and default settings are read from `models-store.json` and `auth.json`, using built-in endpoints only where Pi's provider id is known.
+- **Codex's fetched model catalog is imported dynamically.** Listed, API-supported models from `models_cache.json` carry only the context window and reasoning levels the cache states; hidden models and guessed limits stay out.
+- **OpenCode 2.x configs are detected.** `providers`, `settings`, environment-key lists, runtime packages, `modelID` overrides and JSONC configs are supported while legacy `provider`/`options`/`npm` configs keep working.
+- **MiMo Code credentials import safely.** `auth.json` is detected under XDG data paths, `MIMO_API_KEY` takes precedence, non-API credentials are skipped, and only HTTPS `xiaomimimo.com` endpoints are accepted.
+- **Manual models survive re-imports.** Refreshing an existing provider preserves hand-added models and their precedence; test environment variables are restored even when assertions fail.
+
 ## [3.0.8] - 2026-12-24
 
 A production-grade UI/UX polish pass across the console, hub, models, modals and design primitives.

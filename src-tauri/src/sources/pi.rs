@@ -1,5 +1,6 @@
 //! pi: `~/.pi/agent/models.json`, with `models-store.json` and `settings.json`
-//! beside it.
+//! beside it. pi 1.x writes no `models.json` until a provider is customized;
+//! the catalog and login keys beside it are then the config on their own.
 //!
 //! Shape (verified against pi's own config):
 //!
@@ -77,9 +78,11 @@ pub fn scan_from(home: &Path) -> ImportCandidate {
         error: None,
     };
 
+    // pi 1.x writes no `models.json` until the user customizes a provider:
+    // the catalog, settings and login keys beside it are the config then.
     let config = match read_json(&path) {
         Ok(Some(config)) => config,
-        Ok(None) => return candidate,
+        Ok(None) => serde_json::Value::Null,
         Err(error) => {
             candidate.error = Some(error);
             return candidate;
@@ -96,6 +99,18 @@ pub fn scan_from(home: &Path) -> ImportCandidate {
         .zip(json_str(&settings, "defaultModel"))
         .map(|(provider, model)| format!("{provider}/{model}"));
     let effort = json_str(&settings, "defaultThinkingLevel").filter(|level| level != "auto");
+    // With no `models.json` and no catalog either, there is nothing to read.
+    if config.is_null() && catalog.is_null() {
+        return candidate;
+    }
+    // With no `models.json`, the catalog's provider entries stand in for it:
+    // their models come from `models-store.json` and their keys from
+    // `auth.json`, with the built-in endpoint pi ships for each known id.
+    let config = if config.is_null() {
+        synthesized_providers(&catalog, &mut candidate.notes)
+    } else {
+        config
+    };
     let (drafts, notes) = scan_pi_shape(
         "pi",
         &config,
@@ -106,8 +121,56 @@ pub fn scan_from(home: &Path) -> ImportCandidate {
         &auth,
     );
     candidate.drafts = drafts;
-    candidate.notes = notes;
+    candidate.notes.extend(notes);
     candidate
+}
+
+/// Provider entries for a `models.json`-less install, one per catalog
+/// provider pi ships a built-in endpoint for. Unknown ids are left out and
+/// reported: without pi's own registry there is no endpoint to guess, and a
+/// wrong one would only fail every request while looking ready.
+fn synthesized_providers(
+    catalog: &serde_json::Value,
+    notes: &mut Vec<String>,
+) -> serde_json::Value {
+    const BUILTIN: &[(&str, &str, &str)] = &[
+        // name, wire api, base URL
+        (
+            "anthropic",
+            "anthropic-messages",
+            "https://api.anthropic.com",
+        ),
+        ("openai", "openai-responses", "https://api.openai.com/v1"),
+        ("zai", "openai", "https://api.z.ai/api/paas/v4"),
+        (
+            "xiaomi-token-plan-cn",
+            "openai",
+            "https://token-plan-cn.xiaomimimo.com/v1",
+        ),
+    ];
+    let Some(catalog) = catalog.as_object() else {
+        return serde_json::Value::Null;
+    };
+    let mut providers = serde_json::Map::new();
+    let mut unknown = Vec::new();
+    for name in catalog.keys() {
+        match BUILTIN.iter().find(|(known, _, _)| *known == name.as_str()) {
+            Some((_, api, base_url)) => {
+                providers.insert(
+                    name.clone(),
+                    serde_json::json!({ "api": api, "baseUrl": base_url }),
+                );
+            }
+            None => unknown.push(name.clone()),
+        }
+    }
+    if !unknown.is_empty() {
+        notes.push(format!(
+            "pi's catalog lists providers The Pair has no built-in endpoint for, so they were not imported: {}",
+            unknown.join(", ")
+        ));
+    }
+    serde_json::json!({ "providers": providers })
 }
 
 /// A companion file that may legitimately be absent: a missing one reads as
@@ -513,6 +576,82 @@ mod tests {
         assert_eq!(model.max_output, Some(8192));
         assert_eq!(model.default_effort.as_deref(), Some("high"));
         assert_eq!(model.source, ModelSource::Imported);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn no_models_json_still_imports_the_catalog_and_login_keys() {
+        // pi 1.x: only models-store.json, settings.json and auth.json exist.
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[
+                (
+                    ".pi/agent/models-store.json",
+                    r#"{
+                      "zai": { "models": [
+                        { "id": "glm-5.3", "contextWindow": 1000000, "maxTokens": 131072 }
+                      ] },
+                      "xiaomi-token-plan-cn": { "models": [
+                        { "id": "mimo-v2.6-pro", "contextWindow": 1048576, "maxTokens": 131072 }
+                      ] },
+                      "minimax": { "models": [
+                        { "id": "MiniMax-M3", "contextWindow": 1000000, "maxTokens": 512000 }
+                      ] }
+                    }"#,
+                ),
+                (
+                    ".pi/agent/settings.json",
+                    r#"{
+                      "defaultProvider": "zai",
+                      "defaultModel": "glm-5.1",
+                      "defaultThinkingLevel": "high"
+                    }"#,
+                ),
+                (
+                    ".pi/agent/auth.json",
+                    r#"{
+                      "zai": { "type": "api", "key": "zai-key" },
+                      "xiaomi-token-plan-cn": { "type": "api", "key": "mimo-key" },
+                      "anthropic": { "type": "oauth", "access": "tok" }
+                    }"#,
+                ),
+            ],
+        );
+
+        let candidate = scan_home(&root);
+        assert!(candidate.error.is_none(), "{:?}", candidate.error);
+        assert_eq!(candidate.drafts.len(), 2, "{:?}", candidate.drafts);
+        let zai = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.z.ai/api/paas/v4")
+            .expect("zai draft");
+        assert_eq!(zai.models.len(), 1);
+        assert_eq!(zai.models[0].context_window, Some(1_000_000));
+        assert_eq!(zai.models[0].max_output, Some(131_072));
+        assert_eq!(zai.accounts[0].secret, Secret::ApiKey("zai-key".into()));
+        let mimo = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://token-plan-cn.xiaomimimo.com/v1")
+            .expect("xiaomi draft");
+        assert_eq!(mimo.models[0].id, "mimo-v2.6-pro");
+        assert!(
+            candidate.notes.iter().any(|note| note.contains("minimax")),
+            "{:?}",
+            candidate.notes
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_non_object_catalog_without_models_json_imports_nothing() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(&root, &[(".pi/agent/models-store.json", "[1, 2, 3]")]);
+        let candidate = scan_home(&root);
+        assert!(candidate.error.is_none());
+        assert!(candidate.drafts.is_empty());
         fs::remove_dir_all(&root).ok();
     }
 

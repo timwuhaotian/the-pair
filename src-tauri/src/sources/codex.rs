@@ -24,6 +24,13 @@
 //! Responses endpoint, with or without the field. `env_http_headers` names
 //! variables, so each is resolved before it is stored.
 //!
+//! `~/.codex/models_cache.json` is the catalog Codex last fetched for its
+//! built-in OpenAI provider: listed, API-supported models import with exactly
+//! the context window and reasoning levels the cache records — no output
+//! limit, price or effort the cache does not state. They attach to an
+//! imported `api.openai.com` provider; without one there is no credential to
+//! call them with, so the cache is reported rather than imported.
+//!
 //! `~/.codex/auth.json` is deliberately left alone: it holds the ChatGPT
 //! account sign-in, which The Pair performs through its own OAuth flow instead
 //! of importing. A provider that names no `env_key` (Codex's built-in `openai`)
@@ -189,9 +196,76 @@ pub fn scan_from(root: &Path) -> ImportCandidate {
         ));
     }
 
+    attach_cached_models(root, &mut drafts, &mut candidate.notes);
     attach_configured_model(&config, &mut drafts, &mut candidate.notes);
     candidate.drafts = drafts.into_iter().map(|(_, draft)| draft).collect();
     candidate
+}
+
+/// Merges the fetched OpenAI catalog into an imported `api.openai.com`
+/// provider, keeping only listed, API-supported models and only the metadata
+/// the cache states. A cache that cannot be read is reported, not fatal.
+fn attach_cached_models(
+    root: &Path,
+    drafts: &mut Vec<(String, ProviderDraft)>,
+    notes: &mut Vec<String>,
+) {
+    let path = root.join(".codex/models_cache.json");
+    let Ok(Some(cache)) = read_json(&path) else {
+        return;
+    };
+    let Some(models) = cache.get("models").and_then(serde_json::Value::as_array) else {
+        return;
+    };
+    let mut attached = 0usize;
+    for (name, draft) in drafts.iter_mut() {
+        if host_of(&draft.base_url) != "api.openai.com" {
+            continue;
+        }
+        for model in models {
+            if model.get("visibility").and_then(serde_json::Value::as_str) != Some("list")
+                || model
+                    .get("supported_in_api")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true)
+            {
+                continue;
+            }
+            let Some(id) = json_str(model, "slug") else {
+                continue;
+            };
+            if draft.models.iter().any(|existing| existing.id == id) {
+                continue;
+            }
+            let efforts = model
+                .get("supported_reasoning_levels")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|level| json_str(level, "effort"))
+                .collect();
+            draft.models.push(ModelRoute {
+                id: id.clone(),
+                display_name: json_str(model, "display_name").unwrap_or(id),
+                context_window: json_u64(model, "context_window"),
+                max_output: None,
+                efforts,
+                default_effort: json_str(model, "default_reasoning_level"),
+                price: None,
+                source: ModelSource::Imported,
+            });
+            attached += 1;
+        }
+        let _ = name;
+    }
+    if attached == 0 && !models.is_empty() {
+        notes.push(
+            "Codex's fetched catalog (models_cache.json) lists models for its built-in OpenAI \
+             provider, which is not imported (its own account login isn't), so they were not \
+             imported."
+                .into(),
+        );
+    }
 }
 
 /// Attaches Codex's configured model to the provider it names, falling back to
@@ -228,7 +302,7 @@ fn attach_configured_model(
     let context_window = toml_u64(config, "model_context_window");
     let default_effort = toml_str(config, "model_reasoning_effort");
     for (name, draft) in drafts.iter_mut() {
-        if *name != provider_name {
+        if *name != provider_name || draft.models.iter().any(|existing| existing.id == model_id) {
             continue;
         }
         draft.models.push(ModelRoute {
@@ -350,6 +424,190 @@ http_headers = { "X-Tenant" = "acme" }
             Some(value) => std::env::set_var("THE_PAIR_TEST_CODEX_KEY", value),
             None => std::env::remove_var("THE_PAIR_TEST_CODEX_KEY"),
         }
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn models_cache_imports_listed_models_with_cache_metadata_only() {
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+model = "gpt-6.3-astra"
+model_provider = "openai"
+
+[model_providers.openai]
+name = "OpenAI"
+base_url = "https://api.openai.com/v1"
+env_key = "THE_PAIR_TEST_CODEX_KEY"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(
+            &cache_path,
+            r#"{
+              "client_version": "0.180.0",
+              "models": [
+                {
+                  "slug": "gpt-6.3-astra",
+                  "display_name": "GPT-6.3-Astra",
+                  "context_window": 272000,
+                  "default_reasoning_level": "medium",
+                  "visibility": "list",
+                  "supported_in_api": true,
+                  "supported_reasoning_levels": [
+                    { "effort": "low" }, { "effort": "medium" }, { "effort": "xhigh" }
+                  ]
+                },
+                {
+                  "slug": "gpt-hidden",
+                  "context_window": 272000,
+                  "visibility": "hide",
+                  "supported_in_api": true,
+                  "supported_reasoning_levels": []
+                }
+              ]
+            }"#,
+        );
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
+        std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
+
+        let candidate = scan_from(&root);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(
+            candidate.drafts[0].models.len(),
+            1,
+            "{:?}",
+            candidate.drafts[0].models
+        );
+        let model = &candidate.drafts[0].models[0];
+        assert_eq!(model.id, "gpt-6.3-astra");
+        assert_eq!(model.context_window, Some(272_000));
+        assert_eq!(model.max_output, None);
+        assert_eq!(model.efforts, vec!["low", "medium", "xhigh"]);
+        assert_eq!(model.default_effort.as_deref(), Some("medium"));
+        assert_eq!(model.price, None);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn models_cache_without_an_openai_provider_is_reported_not_imported() {
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+model = "internal-fast"
+model_provider = "gateway"
+
+[model_providers.gateway]
+base_url = "https://llm.internal.example/v1"
+env_key = "THE_PAIR_TEST_CODEX_KEY"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(
+            &cache_path,
+            r#"{ "models": [
+              { "slug": "gpt-6.3-astra", "context_window": 272000, "visibility": "list", "supported_in_api": true, "supported_reasoning_levels": [] },
+              { "slug": "gpt-not-api", "visibility": "list", "supported_in_api": false },
+              { "display_name": "No slug", "visibility": "list", "supported_in_api": true }
+            ] }"#,
+        );
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
+        std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-gateway");
+        let candidate = scan_from(&root);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert!(
+            candidate
+                .notes
+                .iter()
+                .any(|note| note.contains("models_cache.json")),
+            "{:?}",
+            candidate.notes
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn models_cache_filters_unsupported_and_slugless_models() {
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+[model_providers.openai]
+base_url = "https://api.openai.com/v1"
+env_key = "THE_PAIR_TEST_CODEX_KEY"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(
+            &cache_path,
+            r#"{ "models": [
+              { "slug": "gpt-kept", "context_window": 272000, "visibility": "list", "supported_in_api": true, "supported_reasoning_levels": [] },
+              { "slug": "gpt-not-api", "visibility": "list", "supported_in_api": false },
+              { "display_name": "No slug", "visibility": "list", "supported_in_api": true }
+            ] }"#,
+        );
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
+        std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
+        let candidate = scan_from(&root);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(candidate.drafts[0].models.len(), 1);
+        assert_eq!(candidate.drafts[0].models[0].id, "gpt-kept");
+        assert!(candidate.drafts[0].models[0].efforts.is_empty());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_models_cache_without_a_models_array_is_ignored() {
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+[model_providers.openai]
+base_url = "https://api.openai.com/v1"
+env_key = "THE_PAIR_TEST_CODEX_KEY"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(&cache_path, r#"{ "models": "nope" }"#).unwrap();
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
+        std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
+        let candidate = scan_from(&root);
+        assert!(candidate.error.is_none());
+        assert_eq!(candidate.drafts.len(), 1);
+        assert!(candidate.drafts[0].models.is_empty());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_malformed_models_cache_is_not_fatal() {
+        let root = std::env::temp_dir().join(format!("the-pair-codex-{}", uuid::Uuid::new_v4()));
+        write_config(
+            &root,
+            r#"
+[model_providers.gateway]
+base_url = "https://llm.internal.example/v1"
+env_key = "THE_PAIR_TEST_CODEX_KEY"
+"#,
+        );
+        let cache_path = root.join(".codex/models_cache.json");
+        fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+        fs::write(&cache_path, "{ not json").unwrap();
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
+        std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-gateway");
+        let candidate = scan_from(&root);
+        assert!(candidate.error.is_none());
+        assert_eq!(candidate.drafts.len(), 1);
         fs::remove_dir_all(&root).ok();
     }
 

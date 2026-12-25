@@ -10,6 +10,7 @@ pub mod env;
 pub mod gemini;
 pub mod killi;
 pub mod kimi;
+pub mod mimo;
 pub mod omp;
 pub mod opencode;
 pub mod pi;
@@ -91,6 +92,12 @@ pub fn sources() -> Vec<ImportSource> {
             scan: killi::scan,
         },
         ImportSource {
+            id: "mimo",
+            name: "MiMo Code",
+            detect: detect_mimo,
+            scan: mimo::scan,
+        },
+        ImportSource {
             id: "env",
             name: "Environment variables",
             detect: detect_env,
@@ -158,7 +165,19 @@ fn detect_kimi() -> Option<PathBuf> {
 }
 
 fn detect_pi() -> Option<PathBuf> {
-    present(pi::config_path(&home_dir()?))
+    // pi 1.x writes no `models.json` until a provider is customized, so the
+    // catalog or login keys beside it prove a pi install too.
+    let home = home_dir()?;
+    let dir = pi::agent_dir(&home);
+    [
+        "models.json",
+        "models-store.json",
+        "settings.json",
+        "auth.json",
+    ]
+    .into_iter()
+    .map(|name| dir.join(name))
+    .find(|path| path.exists())
 }
 
 fn detect_omp() -> Option<PathBuf> {
@@ -183,6 +202,16 @@ fn detect_claude() -> Option<PathBuf> {
 
 fn detect_gemini() -> Option<PathBuf> {
     present(home_dir()?.join(".gemini/settings.json"))
+}
+
+fn detect_mimo() -> Option<PathBuf> {
+    let home = home_dir()?;
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"));
+    present(data_home.join("mimocode/auth.json"))
+        .or_else(|| present(home.join(".mimocode/bin/mimo")))
 }
 
 fn detect_killi() -> Option<PathBuf> {
@@ -469,7 +498,35 @@ mod tests {
         assert_eq!(sorted.len(), ids.len(), "duplicate source id");
         assert!(ids.contains(&"kimi"));
         assert!(ids.contains(&"killi"));
+        assert!(ids.contains(&"mimo"));
         assert!(ids.contains(&"env"));
+    }
+
+    #[test]
+    fn detect_pi_and_mimo_see_catalog_only_installs() {
+        let _guard = crate::test_env::lock_env();
+        let _env =
+            crate::test_env::EnvGuard::set(&["HOME", "XDG_DATA_HOME", "PI_CODING_AGENT_DIR"]);
+        let root = std::env::temp_dir().join(format!("the-pair-detect-{}", uuid::Uuid::new_v4()));
+        let pi_dir = root.join(".pi/agent");
+        std::fs::create_dir_all(&pi_dir).unwrap();
+        std::fs::write(pi_dir.join("models-store.json"), "{}").unwrap();
+        let mimo_dir = root.join(".local/share/mimocode");
+        std::fs::create_dir_all(&mimo_dir).unwrap();
+        std::fs::write(mimo_dir.join("auth.json"), "{}").unwrap();
+        std::env::set_var("HOME", &root);
+        std::env::remove_var("XDG_DATA_HOME");
+        std::env::remove_var("PI_CODING_AGENT_DIR");
+        assert_eq!(detect_pi(), Some(pi_dir.join("models-store.json")));
+        assert_eq!(detect_mimo(), Some(mimo_dir.join("auth.json")));
+        // The binary alone, with an empty XDG_DATA_HOME, also proves MiMo.
+        std::fs::remove_file(mimo_dir.join("auth.json")).unwrap();
+        let bin_dir = root.join(".mimocode/bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(bin_dir.join("mimo"), "").unwrap();
+        std::env::set_var("XDG_DATA_HOME", "");
+        assert_eq!(detect_mimo(), Some(bin_dir.join("mimo")));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

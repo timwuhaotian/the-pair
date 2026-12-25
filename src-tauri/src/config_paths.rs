@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 const OPENCODE_CONFIG_FILE: &str = "opencode.json";
+const OPENCODE_CONFIG_FILE_JSONC: &str = "opencode.jsonc";
 const OPENCODE_AUTH_FILE: &str = "auth.json";
 
 fn env_path(key: &str) -> Option<PathBuf> {
@@ -110,7 +111,16 @@ pub fn opencode_config_path() -> Option<PathBuf> {
         env_path("XDG_CONFIG_HOME").as_deref(),
         home_dir().as_deref(),
     );
-    prefer_existing(primary, legacy_windows_path(OPENCODE_CONFIG_FILE))
+    // 2.x configs may be JSONC; fall back to the sibling file when only
+    // that one exists, then to the legacy Windows location.
+    let jsonc = primary
+        .as_ref()
+        .and_then(|path| path.with_file_name(OPENCODE_CONFIG_FILE_JSONC).into());
+    match (primary.clone(), jsonc) {
+        (Some(primary), _) if primary.exists() => Some(primary),
+        (_, Some(jsonc)) if jsonc.exists() => Some(jsonc),
+        _ => prefer_existing(primary, legacy_windows_path(OPENCODE_CONFIG_FILE)),
+    }
 }
 
 pub fn opencode_auth_path() -> Option<PathBuf> {
@@ -122,6 +132,7 @@ pub fn opencode_auth_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn config_path_defaults_to_dot_config_on_every_platform() {
@@ -130,6 +141,36 @@ mod tests {
             Some(PathBuf::from("/Users/alex/.config/opencode/opencode.json"))
         );
         assert_eq!(build_opencode_config_path(None, None, None), None);
+    }
+
+    #[test]
+    fn opencode_config_path_falls_back_to_jsonc() {
+        let _guard = crate::test_env::lock_env();
+        let _env =
+            crate::test_env::EnvGuard::set(&["XDG_CONFIG_HOME", "HOME", "OPENCODE_CONFIG_DIR"]);
+        let root = std::env::temp_dir().join(format!("the-pair-cp-{}", uuid::Uuid::new_v4()));
+        let config_dir = root.join("config/opencode");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(config_dir.join("opencode.jsonc"), "{}").unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
+        std::env::set_var("HOME", &root);
+        std::env::remove_var("OPENCODE_CONFIG_DIR");
+        assert_eq!(
+            opencode_config_path(),
+            Some(config_dir.join("opencode.jsonc"))
+        );
+        fs::write(config_dir.join("opencode.json"), "{}").unwrap();
+        assert_eq!(
+            opencode_config_path(),
+            Some(config_dir.join("opencode.json"))
+        );
+        fs::remove_file(config_dir.join("opencode.json")).unwrap();
+        fs::remove_file(config_dir.join("opencode.jsonc")).unwrap();
+        assert_eq!(
+            opencode_config_path(),
+            Some(config_dir.join("opencode.json"))
+        );
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

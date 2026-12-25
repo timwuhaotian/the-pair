@@ -1,28 +1,35 @@
-//! opencode: `opencode.json` plus the keys `/connect` left in `auth.json`.
+//! opencode: `opencode.json(c)` plus the keys `/connect` left in `auth.json`.
 //!
-//! Shape (verified against opencode's own config docs):
+//! 2.x shape (verified against opencode's providers docs):
 //!
-//! ```json
+//! ```jsonc
 //! {
 //!   "model": "anthropic/claude-sonnet-4-5",
-//!   "provider": {
+//!   "providers": {
 //!     "anthropic": {
-//!       "npm": "@ai-sdk/anthropic",
+//!       "package": "@opencode/ai/providers/anthropic",
+//!       "env": ["ANTHROPIC_API_KEY"],
+//!       "settings": {
+//!         "baseURL": "https://api.anthropic.com",
+//!         "apiKey": "sk-ant-..."
+//!       },
 //!       "models": {
 //!         "claude-sonnet-4-5": {
 //!           "name": "Claude Sonnet 4.5",
 //!           "limit": { "context": 200000, "output": 8192 },
-//!           "reasoning": true
+//!           "cost": { "input": 3, "output": 15 }
 //!         }
-//!       },
-//!       "options": {
-//!         "baseURL": "https://api.anthropic.com",
-//!         "apiKey": "sk-ant-..."
 //!       }
 //!     }
 //!   }
 //! }
 //! ```
+//!
+//! The 1.x shape (`provider`, `npm`, `options`) is still read: a config that
+//! was written before the rename imports exactly as it did. A model entry's
+//! key is the selectable id; `modelID` names the id sent upstream and wins
+//! when present. Configs may be JSONC, so comments and trailing commas are
+//! tolerated.
 //!
 //! The key may also live in `auth.json`, one entry per provider:
 //!
@@ -60,7 +67,7 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
     };
 
     let config = match config_path {
-        Some(path) => match read_json(path) {
+        Some(path) => match read_jsonc(path) {
             Ok(value) => value,
             Err(error) => {
                 candidate.error = Some(error);
@@ -86,8 +93,10 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
         })
         .unwrap_or_default();
 
+    // 2.x renamed `provider` to `providers`; both spellings are read.
     let Some(providers) = config
-        .get("provider")
+        .get("providers")
+        .or_else(|| config.get("provider"))
         .and_then(serde_json::Value::as_object)
     else {
         return candidate;
@@ -101,16 +110,15 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
     let mut unreadable_keys = Vec::new();
 
     for (name, provider) in providers {
-        let npm = json_str(provider, "npm");
-        let base_url = provider
-            .get("options")
-            .and_then(|options| json_str(options, "baseURL"))
+        let package = json_str(provider, "package").or_else(|| json_str(provider, "npm"));
+        let base_url = settings_of(provider)
+            .and_then(|settings| json_str(settings, "baseURL"))
             .unwrap_or_else(|| {
-                wire_protocol(npm.as_deref(), "")
+                wire_protocol(package.as_deref(), "")
                     .default_base_url()
                     .to_string()
             });
-        let protocol = wire_protocol(npm.as_deref(), &base_url);
+        let protocol = wire_protocol(package.as_deref(), &base_url);
         let Some(secret) = credential(provider, &auth, name, &mut unreadable_keys) else {
             if is_oauth_signin(&auth, name) {
                 signed_in.push(name.clone());
@@ -161,9 +169,19 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
             Some((provider, model)) => (provider, model),
             None => ("", configured.as_str()),
         };
+        // A model entry's key is the selectable id; `modelID` is what the
+        // draft carries, so the configured name may match either.
         let imported = drafts.iter().any(|(name, draft)| {
             (provider_name.is_empty() || name == provider_name)
-                && draft.models.iter().any(|model| model.id == model_id)
+                && draft.models.iter().any(|model| {
+                    model.id == model_id
+                        || providers
+                            .get(name)
+                            .and_then(|provider| provider.get("models"))
+                            .and_then(serde_json::Value::as_object)
+                            .map(|map| map.get(model_id).is_some())
+                            .unwrap_or(false)
+                })
         });
         if !imported {
             candidate.notes.push(format!(
@@ -190,9 +208,7 @@ fn credential(
     name: &str,
     unreadable: &mut Vec<String>,
 ) -> Option<Secret> {
-    let api_key = provider
-        .get("options")
-        .and_then(|options| json_str(options, "apiKey"));
+    let api_key = settings_of(provider).and_then(|settings| json_str(settings, "apiKey"));
     if let Some(path) = api_key.as_deref().and_then(file_reference) {
         return match read_key_file(&path) {
             Some(key) => Some(Secret::ApiKey(key)),
@@ -207,6 +223,18 @@ fn credential(
     let inline = api_key.filter(|_| referenced.is_none());
     if let Some(secret) = secret_from_key_fields(inline, referenced) {
         return Some(secret);
+    }
+    // 2.x names the credential's variable instead of holding the key: the
+    // first one set in this shell becomes the reference, as with pi's.
+    if let Some(variable) = provider
+        .get("env")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str())
+        .find(|name| live_env(name).is_some())
+    {
+        return Some(Secret::Env(variable.to_string()));
     }
     let entry = auth.get(name)?;
     if entry.get("type").and_then(serde_json::Value::as_str) != Some("api") {
@@ -258,15 +286,100 @@ fn is_oauth_signin(auth: &serde_json::Value, name: &str) -> bool {
         .is_some_and(|kind| kind != "api")
 }
 
-/// opencode's `npm` package as a wire protocol. The AI SDK packages name the
-/// protocol directly; anything else falls back to the endpoint's host.
-fn wire_protocol(npm: Option<&str>, base_url: &str) -> Protocol {
-    let kind = match npm {
-        Some("@ai-sdk/anthropic") => "anthropic",
-        Some("@ai-sdk/openai") | Some("@ai-sdk/openai-compatible") => "openai",
+/// The provider's `settings` (2.x) or `options` (1.x) object.
+fn settings_of(provider: &serde_json::Value) -> Option<&serde_json::Value> {
+    provider.get("settings").or_else(|| provider.get("options"))
+}
+
+/// A provider's runtime package as a wire protocol. The 2.x packages name
+/// the protocol in their path; the 1.x AI SDK packages do the same; anything
+/// else falls back to the endpoint's host.
+fn wire_protocol(package: Option<&str>, base_url: &str) -> Protocol {
+    let kind = match package {
+        Some("@ai-sdk/anthropic") | Some("@opencode/ai/providers/anthropic") => "anthropic",
+        Some("@opencode/ai/providers/openai/responses")
+        | Some("@opencode/ai/providers/openai-compatible/responses") => "responses",
+        Some(
+            "@ai-sdk/openai"
+            | "@ai-sdk/openai-compatible"
+            | "@opencode/ai/providers/openai"
+            | "@opencode/ai/providers/openai/chat"
+            | "@opencode/ai/providers/openai-compatible"
+            | "@opencode/ai/providers/openai-compatible/chat",
+        ) => "openai",
         _ => "",
     };
     protocol_from_type(kind, base_url)
+}
+
+/// Reads a JSONC config: comments and trailing commas are stripped outside
+/// string literals before the strict JSON parser sees the text.
+fn read_jsonc(path: &Path) -> Result<Option<serde_json::Value>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("could not read {}: {}", path.display(), error)),
+    };
+    serde_json::from_str(&strip_jsonc(&text))
+        .map(Some)
+        .map_err(|error| format!("invalid JSON in {}: {}", path.display(), error))
+}
+
+fn strip_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    let mut escaped = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        out.push(next);
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                while let Some(next) = chars.next() {
+                    if next == '*' && chars.peek() == Some(&'/') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            ',' => {
+                // Drop a comma directly before a closing brace or bracket.
+                let mut rest = chars.clone();
+                while matches!(rest.peek(), Some(' ' | '\t' | '\r' | '\n')) {
+                    rest.next();
+                }
+                if matches!(rest.peek(), Some('}' | ']')) {
+                    continue;
+                }
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// `models` is a map of id to entry, or an array of entries carrying their id.
@@ -290,9 +403,11 @@ fn push_models(provider: &serde_json::Value, out: &mut Vec<ModelRoute>) {
 }
 
 /// Keeps the first entry for an id, since the array form can repeat one.
+/// The entry's `modelID` is the id sent upstream, so it wins over the key.
 fn push_model(out: &mut Vec<ModelRoute>, id: &str, model: &serde_json::Value) {
+    let id = json_str(model, "modelID").unwrap_or_else(|| id.to_string());
     let route = ModelRoute {
-        id: id.to_string(),
+        id: id.clone(),
         display_name: json_str(model, "name").unwrap_or_else(|| id.to_string()),
         context_window: model
             .get("limit")
@@ -301,9 +416,8 @@ fn push_model(out: &mut Vec<ModelRoute>, id: &str, model: &serde_json::Value) {
             .get("limit")
             .and_then(|limit| json_u64(limit, "output")),
         efforts: Vec::new(),
-        default_effort: model
-            .get("options")
-            .and_then(|options| json_str(options, "reasoningEffort")),
+        default_effort: settings_of(model)
+            .and_then(|settings| json_str(settings, "reasoningEffort")),
         price: model.get("cost").and_then(|cost| {
             let input = cost.get("input").and_then(serde_json::Value::as_f64)?;
             let output = cost.get("output").and_then(serde_json::Value::as_f64)?;
@@ -392,6 +506,154 @@ mod tests {
         );
         assert_eq!(draft.models[0].source, ModelSource::Imported);
         assert!(candidate.notes.is_empty(), "{:?}", candidate.notes);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn imports_the_2x_providers_settings_env_and_model_id() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              "model": "acme/coding",
+              "providers": {
+                "acme": {
+                  "package": "@opencode/ai/providers/openai-compatible",
+                  "env": ["ACME_KEY"],
+                  "settings": { "baseURL": "https://llm.acme.example/v1" },
+                  "models": {
+                    "coding": {
+                      "modelID": "upstream/coder-v2",
+                      "name": "Coder",
+                      "limit": { "context": 128000, "output": 16000 },
+                      "cost": { "input": 0.5, "output": 2 }
+                    }
+                  }
+                }
+              }
+            }"#,
+        );
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["ACME_KEY"]);
+        std::env::set_var("ACME_KEY", "acme-secret");
+
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert!(candidate.error.is_none(), "{:?}", candidate.error);
+        assert_eq!(candidate.drafts.len(), 1);
+        let draft = &candidate.drafts[0];
+        assert_eq!(draft.protocol, Protocol::OpenAiChat);
+        assert_eq!(draft.base_url, "https://llm.acme.example/v1");
+        assert_eq!(draft.accounts[0].secret, Secret::Env("ACME_KEY".into()));
+        assert_eq!(draft.models.len(), 1);
+        assert_eq!(draft.models[0].id, "upstream/coder-v2");
+        assert_eq!(draft.models[0].display_name, "Coder");
+        assert_eq!(draft.models[0].context_window, Some(128_000));
+        assert_eq!(draft.models[0].max_output, Some(16_000));
+        assert!(candidate.notes.is_empty(), "{:?}", candidate.notes);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn jsonc_comments_and_trailing_commas_are_tolerated() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              // line comment with a "quote" and a // inside
+              "providers": {
+                "moonshot": {
+                  "package": "@opencode/ai/providers/openai-compatible",
+                  "settings": { "baseURL": "https://api.moonshot.cn/v1", "apiKey": "sk-moonshot" },
+                  "models": { "kimi-k2": { "name": "Kimi K2 // not a comment" }, },
+                },
+              },
+            }"#,
+        );
+
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert!(candidate.error.is_none(), "{:?}", candidate.error);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(
+            candidate.drafts[0].models[0].display_name,
+            "Kimi K2 // not a comment"
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn block_comments_and_responses_packages_are_read() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              /* block comment */
+              "providers": {
+                "openai": {
+                  "package": "@opencode/ai/providers/openai/responses",
+                  "settings": { "baseURL": "https://api.openai.com/v1", "apiKey": "sk-oai" },
+                  "models": { "gpt-6.1-sol": { "name": "GPT-6.1 Sol \"fast\"" } }
+                }
+              }
+            }"#,
+        );
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert!(candidate.error.is_none(), "{:?}", candidate.error);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(candidate.drafts[0].protocol, Protocol::Responses);
+        assert_eq!(
+            candidate.drafts[0].models[0].display_name,
+            "GPT-6.1 Sol \"fast\""
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn env_list_falls_to_the_first_set_variable_and_settings_effort_is_kept() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              "providers": {
+                "acme": {
+                  "package": "@opencode/ai/providers/openai-compatible",
+                  "env": ["ACME_MISSING", "ACME_PRESENT"],
+                  "settings": { "baseURL": "https://llm.acme.example/v1" },
+                  "models": {
+                    "coder": { "settings": { "reasoningEffort": "high" } }
+                  }
+                }
+              }
+            }"#,
+        );
+        let _guard = crate::test_env::lock_env();
+        let _env = crate::test_env::EnvGuard::set(&["ACME_MISSING", "ACME_PRESENT"]);
+        std::env::remove_var("ACME_MISSING");
+        std::env::set_var("ACME_PRESENT", "acme-secret");
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(
+            candidate.drafts[0].accounts[0].secret,
+            Secret::Env("ACME_PRESENT".into())
+        );
+        assert_eq!(
+            candidate.drafts[0].models[0].default_effort.as_deref(),
+            Some("high")
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_config_path_that_is_a_directory_reports_an_error() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("config/opencode");
+        fs::create_dir_all(&dir).unwrap();
+        let candidate = scan_from(Some(&dir), None);
+        assert!(candidate.drafts.is_empty());
+        assert!(candidate.error.is_some());
         fs::remove_dir_all(&root).ok();
     }
 
