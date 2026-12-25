@@ -139,6 +139,10 @@ pub fn scan_from(config_path: Option<&Path>, auth_path: Option<&Path>) -> Import
         drafts.push((
             name.clone(),
             ProviderDraft {
+                models_configured: matches!(
+                    provider.get("models"),
+                    Some(serde_json::Value::Object(_) | serde_json::Value::Array(_))
+                ),
                 protocol,
                 base_url,
                 vendor: None,
@@ -844,6 +848,76 @@ mod tests {
             ),
             Protocol::OpenAiChat
         );
+    }
+
+    #[test]
+    fn all_disabled_and_unconfigured_models_stay_distinct_through_the_registry() {
+        let root = std::env::temp_dir().join(format!("the-pair-opencode-{}", uuid::Uuid::new_v4()));
+        let (config_path, auth_path) = paths(&root);
+        write(
+            &config_path,
+            r#"{
+              "providers": {
+                "openai": {
+                  "package": "@opencode/ai/providers/openai",
+                  "settings": { "apiKey": "sk-openai" },
+                  "models": {
+                    "gpt-5.1": { "disabled": true },
+                    "embedding": { "type": "embedding" }
+                  }
+                },
+                "anthropic": {
+                  "package": "@opencode/ai/providers/anthropic",
+                  "settings": { "apiKey": "sk-ant" }
+                },
+                "xai": {
+                  "package": "@opencode/ai/providers/xai",
+                  "settings": { "apiKey": "sk-xai" },
+                  "models": null
+                }
+              }
+            }"#,
+        );
+        let candidate = scan_from(Some(&config_path), Some(&auth_path));
+        assert_eq!(candidate.drafts.len(), 3);
+        let disabled = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.openai.com/v1")
+            .unwrap();
+        assert!(disabled.models_configured);
+        assert!(disabled.models.is_empty());
+        let unconfigured = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.anthropic.com")
+            .unwrap();
+        assert!(!unconfigured.models_configured);
+        let null_models = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://api.x.ai/v1")
+            .unwrap();
+        assert!(!null_models.models_configured);
+
+        let mut providers = Vec::new();
+        crate::accounts::registry::upsert_drafts(&mut providers, &candidate.drafts);
+        let openai = providers
+            .iter()
+            .find(|provider| provider.base_url == "https://api.openai.com/v1")
+            .unwrap();
+        assert!(openai.models.is_empty(), "disabled presets stay absent");
+        let anthropic = providers
+            .iter()
+            .find(|provider| provider.base_url == "https://api.anthropic.com")
+            .unwrap();
+        assert!(!anthropic.models.is_empty(), "unconfigured keeps presets");
+        let xai = providers
+            .iter()
+            .find(|provider| provider.base_url == "https://api.x.ai/v1")
+            .unwrap();
+        assert!(!xai.models.is_empty(), "null models keep presets");
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

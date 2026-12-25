@@ -61,11 +61,6 @@ pub(super) fn agent_dir(home: &Path) -> PathBuf {
     env_dir(AGENT_DIR_VAR).unwrap_or_else(|| home.join(AGENT_RELATIVE))
 }
 
-/// `~/.pi/agent/models.json`, under the agent dir `PI_CODING_AGENT_DIR` names.
-pub(super) fn config_path(home: &Path) -> PathBuf {
-    agent_dir(home).join(CONFIG_RELATIVE)
-}
-
 pub fn scan_from(home: &Path) -> ImportCandidate {
     let dir = agent_dir(home);
     let path = dir.join(CONFIG_RELATIVE);
@@ -155,12 +150,18 @@ fn synthesized_providers(
     let mut providers = serde_json::Map::new();
     let mut unknown = Vec::new();
     for name in catalog.keys() {
-        match builtin_provider(name) {
-            Some(provider) => {
-                providers.insert(name.clone(), provider);
+        let Some(mut provider) = builtin_provider(name) else {
+            unknown.push(name.clone());
+            continue;
+        };
+        if json_str(&catalog[name], "baseUrl").is_some()
+            || provider_has_model_endpoint(&catalog[name])
+        {
+            if let Some(object) = provider.as_object_mut() {
+                object.remove("baseUrl");
             }
-            None => unknown.push(name.clone()),
         }
+        providers.insert(name.clone(), provider);
     }
     if !unknown.is_empty() {
         notes.push(format!(
@@ -208,6 +209,9 @@ fn merge_catalog_providers(
                     (existing.as_object_mut(), provider.as_object())
                 {
                     for (field, value) in defaults {
+                        if field == "baseUrl" && catalog_has_endpoint(name, catalog) {
+                            continue;
+                        }
                         existing
                             .entry(field.clone())
                             .or_insert_with(|| value.clone());
@@ -228,6 +232,9 @@ fn merge_catalog_providers(
             .and_then(serde_json::Value::as_object_mut)
         {
             for (field, value) in defaults.as_object().into_iter().flatten() {
+                if field == "baseUrl" && catalog_has_endpoint(name, catalog) {
+                    continue;
+                }
                 existing
                     .entry(field.clone())
                     .or_insert_with(|| value.clone());
@@ -240,7 +247,7 @@ fn merge_catalog_providers(
     explicit.retain(|name, provider| {
         if json_str(provider, "baseUrl").is_some()
             || provider_has_model_endpoint(provider)
-            || catalog.get(name).is_some_and(provider_has_model_endpoint)
+            || catalog_has_endpoint(name, catalog)
             // Unsupported native APIs are skipped later with their specific
             // protocol note; they must not be misreported as endpointless.
             || json_str(provider, "api").as_deref() == Some("google-generative-ai")
@@ -264,6 +271,12 @@ fn merge_catalog_providers(
         *providers = explicit;
     }
     config
+}
+
+fn catalog_has_endpoint(name: &str, catalog: &serde_json::Value) -> bool {
+    catalog.get(name).is_some_and(|provider| {
+        json_str(provider, "baseUrl").is_some() || provider_has_model_endpoint(provider)
+    })
 }
 
 fn provider_has_model_endpoint(provider: &serde_json::Value) -> bool {
@@ -299,8 +312,8 @@ pub(super) enum KeyStyle {
 }
 
 /// Maps a pi-shaped provider tree — pi's `models.json`, omp's YAML read the same
-/// way — onto provider drafts: one per provider with a key, each carrying the
-/// models listed for it. Returns the drafts and the notes worth showing.
+/// way — onto provider drafts: one per distinct protocol/endpoint, each carrying
+/// the models that actually use it. Returns the drafts and the notes worth showing.
 pub(super) fn scan_pi_shape(
     source: &str,
     config: &serde_json::Value,
@@ -334,33 +347,55 @@ pub(super) fn scan_pi_shape(
             provider,
             catalog.get(name).unwrap_or(&serde_json::Value::Null),
         );
-        let api = json_str(provider, "api")
-            .or_else(|| listed.first().and_then(|model| model.api.clone()));
-        let raw_base_url = json_str(provider, "baseUrl")
-            .or_else(|| listed.first().and_then(|model| model.base_url.clone()));
-        let Some(protocol) =
-            protocol_for_api(api.as_deref(), raw_base_url.as_deref().unwrap_or_default())
-        else {
-            unsupported.push(name.clone());
-            continue;
-        };
-        let base_url = raw_base_url.unwrap_or_else(|| protocol.default_base_url().to_string());
-
-        let mut models = Vec::new();
-        for model in &listed {
-            let duplicate = models
-                .iter()
-                .any(|existing: &ModelRoute| existing.id.eq_ignore_ascii_case(&model.id));
-            if duplicate {
-                continue;
+        let provider_api = json_str(provider, "api");
+        let explicit_provider_base_url = json_str(provider, "baseUrl");
+        let catalog_provider_base_url = json_str(
+            catalog.get(name).unwrap_or(&serde_json::Value::Null),
+            "baseUrl",
+        );
+        let provider_base_url = explicit_provider_base_url
+            .as_deref()
+            .or(catalog_provider_base_url.as_deref());
+        let mut groups: Vec<(Protocol, String, Vec<ModelRoute>)> = Vec::new();
+        let mut provider_unsupported = false;
+        if listed.is_empty() {
+            if let Some(base_url) = provider_base_url {
+                if let Some(protocol) = protocol_for_api(provider_api.as_deref(), base_url) {
+                    groups.push((protocol, base_url.to_string(), Vec::new()));
+                } else {
+                    provider_unsupported = true;
+                }
             }
+        }
+        let mut missing_endpoints = Vec::new();
+
+        for model in &listed {
+            // pi lets a model override its provider's API and endpoint. Validate
+            // the endpoint that this exact model will use; never substitute
+            // OpenAI's default for an unknown or partial custom provider.
+            let api = model.api.as_deref().or(provider_api.as_deref());
+            let base_url = model
+                .base_url
+                .as_deref()
+                .filter(|_| model.base_url_override)
+                .or(explicit_provider_base_url.as_deref())
+                .or(model.base_url.as_deref())
+                .or(catalog_provider_base_url.as_deref());
+            let Some(protocol) = protocol_for_api(api, base_url.unwrap_or_default()) else {
+                provider_unsupported = true;
+                continue;
+            };
+            let Some(base_url) = base_url else {
+                missing_endpoints.push(model.id.clone());
+                continue;
+            };
             let is_default = configured == Some(format!("{name}/{}", model.id).as_str());
             default_imported |= is_default;
             let default_effort = match (is_default, effort) {
                 (true, Some(effort)) => Some(effort.to_string()),
                 _ => None,
             };
-            models.push(ModelRoute {
+            let route = ModelRoute {
                 id: model.id.clone(),
                 display_name: model.id.clone(),
                 context_window: model.context,
@@ -369,23 +404,52 @@ pub(super) fn scan_pi_shape(
                 default_effort,
                 price: None,
                 source: ModelSource::Imported,
+            };
+            let group = groups.iter_mut().find(|(group_protocol, group_url, _)| {
+                *group_protocol == protocol && group_url == base_url
             });
+            match group {
+                Some((_, _, models)) => {
+                    if !models
+                        .iter()
+                        .any(|existing| existing.id.eq_ignore_ascii_case(&route.id))
+                    {
+                        models.push(route);
+                    }
+                }
+                None => groups.push((protocol, base_url.to_string(), vec![route])),
+            }
+        }
+        if provider_unsupported {
+            unsupported.push(name.clone());
+        }
+        if !missing_endpoints.is_empty() {
+            notes.push(format!(
+                "Skipped {name} models with no endpoint: {}",
+                missing_endpoints.join(", ")
+            ));
+        }
+        if groups.is_empty() {
+            continue;
         }
 
         let (headers, dropped) = header_pairs(name, provider);
         unresolved_headers.extend(dropped);
-        let accounts = api_key_account(name.clone(), source, secret)
+        let accounts: Vec<AccountDraft> = api_key_account(name.clone(), source, secret)
             .map(|account| AccountDraft { headers, ..account })
             .into_iter()
             .collect();
-        drafts.push(ProviderDraft {
-            protocol,
-            base_url,
-            vendor: None,
-            display_name: Some(format!("{name} ({source})")),
-            accounts,
-            models,
-        });
+        for (protocol, base_url, models) in groups {
+            drafts.push(ProviderDraft {
+                models_configured: false,
+                protocol,
+                base_url,
+                vendor: None,
+                display_name: Some(format!("{name} ({source})")),
+                accounts: accounts.clone(),
+                models,
+            });
+        }
     }
 
     if !skipped.is_empty() {
@@ -529,6 +593,8 @@ struct PiModel {
     /// The API the model speaks, when it says so; else the provider's.
     api: Option<String>,
     base_url: Option<String>,
+    /// Inline model endpoints override the provider; catalog endpoints are defaults.
+    base_url_override: bool,
     context: Option<u64>,
     output: Option<u64>,
 }
@@ -538,22 +604,35 @@ fn pi_models(provider: &serde_json::Value, catalog: &serde_json::Value) -> Vec<P
     let inline = provider
         .get("models")
         .and_then(serde_json::Value::as_array)
-        .filter(|models| !models.is_empty());
-    let listed: Vec<&serde_json::Value> = match inline {
-        Some(models) => models.iter().collect(),
-        None => catalog
-            .get("models")
-            .and_then(serde_json::Value::as_array)
-            .map(|models| models.iter().collect())
-            .unwrap_or_default(),
-    };
+        .filter(|models| !models.is_empty())
+        .map(|models| models.iter().collect::<Vec<_>>());
+    let from_inline = inline.is_some();
+    let catalog_listed: Vec<&serde_json::Value> = catalog
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .map(|models| models.iter().collect())
+        .unwrap_or_default();
+    let listed = inline.as_ref().unwrap_or(&catalog_listed);
     listed
         .iter()
         .filter_map(|model| {
+            let id = json_str(model, "id")?;
+            let base_url = json_str(model, "baseUrl").or_else(|| {
+                if !from_inline {
+                    return None;
+                }
+                catalog_listed
+                    .iter()
+                    .find(|catalog_model| {
+                        json_str(catalog_model, "id").as_deref() == Some(id.as_str())
+                    })
+                    .and_then(|catalog_model| json_str(catalog_model, "baseUrl"))
+            });
             Some(PiModel {
-                id: json_str(model, "id")?,
+                id,
                 api: json_str(model, "api"),
-                base_url: json_str(model, "baseUrl"),
+                base_url_override: from_inline && json_str(model, "baseUrl").is_some(),
+                base_url,
                 context: json_u64(model, "contextWindow"),
                 output: json_u64(model, "maxTokens"),
             })
@@ -748,6 +827,44 @@ mod tests {
     }
 
     #[test]
+    fn no_models_json_catalog_model_endpoint_beats_catalog_provider() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[
+                (
+                    ".pi/agent/models-store.json",
+                    r#"{
+                      "openai": {
+                        "baseUrl": "https://catalog-provider.example/v1",
+                        "models": [{ "id": "default-model", "baseUrl": "https://catalog-model.example/v1" }]
+                      }
+                    }"#,
+                ),
+                (
+                    ".pi/agent/settings.json",
+                    r#"{
+                      "defaultProvider": "openai",
+                      "defaultModel": "default-model",
+                      "defaultThinkingLevel": "high"
+                    }"#,
+                ),
+                (
+                    ".pi/agent/auth.json",
+                    r#"{ "openai": { "type": "api", "key": "openai-key" } }"#,
+                ),
+            ],
+        );
+        let candidate = scan_home(&root);
+        assert_eq!(candidate.drafts.len(), 1, "{:?}", candidate.drafts);
+        let draft = &candidate.drafts[0];
+        assert_eq!(draft.base_url, "https://catalog-model.example/v1");
+        assert_eq!(draft.models[0].id, "default-model");
+        assert_eq!(draft.models[0].default_effort.as_deref(), Some("high"));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn partial_builtin_overrides_inherit_missing_endpoint_and_api() {
         let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
         write_files(
@@ -769,6 +886,143 @@ mod tests {
             "https://api.z.ai/api/coding/paas/v4"
         );
         assert_eq!(candidate.drafts[0].protocol, Protocol::OpenAiChat);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn explicit_provider_endpoint_overrides_the_builtin_catalog_default() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[(
+                ".pi/agent/models.json",
+                r#"{ "providers": {
+                  "zai": {
+                    "apiKey": "zai-key",
+                    "baseUrl": "https://gateway.example/v1",
+                    "models": [{ "id": "glm-5.3" }]
+                  }
+                } }"#,
+            )],
+        );
+        let candidate = scan_home(&root);
+        assert_eq!(candidate.drafts.len(), 1);
+        assert_eq!(candidate.drafts[0].base_url, "https://gateway.example/v1");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn model_endpoint_then_provider_endpoint_then_catalog_default() {
+        let root = std::env::temp_dir().join(format!("the-pair-pi-{}", uuid::Uuid::new_v4()));
+        write_files(
+            &root,
+            &[
+                (
+                    ".pi/agent/models.json",
+                    r#"{ "providers": {
+                      "model-priority": {
+                        "apiKey": "key",
+                        "baseUrl": "https://provider.example/v1",
+                        "models": [{ "id": "model", "baseUrl": "https://model.example/v1" }]
+                      },
+                      "provider-priority": {
+                        "apiKey": "key",
+                        "baseUrl": "https://provider.example/v1",
+                        "models": [{ "id": "model" }]
+                      },
+                      "catalog-priority": { "apiKey": "key" },
+                      "provider-over-catalog-model": {
+                        "apiKey": "key",
+                        "baseUrl": "https://provider.example/v1"
+                      },
+                      "inline-inherits-catalog": {
+                        "apiKey": "key",
+                        "models": [{ "id": "shared" }]
+                      },
+                      "inline-missing-id": {
+                        "apiKey": "key",
+                        "models": [{ "id": "missing" }]
+                      },
+                      "zai": {
+                        "apiKey": "key",
+                        "models": [{ "id": "glm" }]
+                      },
+                      "openai": { "apiKey": "key" },
+                      "catalog-model-over-provider": { "apiKey": "key" }
+                    } }"#,
+                ),
+                (
+                    ".pi/agent/models-store.json",
+                    r#"{
+                      "model-priority": { "baseUrl": "https://catalog.example/v1", "models": [{ "id": "model" }] },
+                      "provider-priority": { "baseUrl": "https://catalog.example/v1", "models": [{ "id": "model" }] },
+                      "catalog-priority": { "baseUrl": "https://catalog.example/v1", "models": [{ "id": "model" }] },
+                      "provider-over-catalog-model": { "models": [{ "id": "model", "baseUrl": "https://catalog-model.example/v1" }] },
+                      "inline-inherits-catalog": { "models": [
+                        { "id": "shared", "baseUrl": "https://inherited.example/v1" },
+                        { "id": "other", "baseUrl": "https://wrong.example/v1" }
+                      ] },
+                      "inline-missing-id": { "models": [{ "id": "other", "baseUrl": "https://wrong.example/v1" }] },
+                      "zai": { "baseUrl": "https://catalog-builtin.example/v1", "models": [{ "id": "glm" }] },
+                      "openai": { "models": [{ "id": "gpt", "baseUrl": "https://catalog-model-builtin.example/v1" }] },
+                      "catalog-model-over-provider": {
+                        "baseUrl": "https://catalog-provider-conflict.example/v1",
+                        "models": [{ "id": "default-model", "baseUrl": "https://catalog-model-conflict.example/v1" }]
+                      }
+                    }"#,
+                ),
+                (
+                    ".pi/agent/settings.json",
+                    r#"{
+                      "defaultProvider": "catalog-model-over-provider",
+                      "defaultModel": "default-model",
+                      "defaultThinkingLevel": "high"
+                    }"#,
+                ),
+            ],
+        );
+        let candidate = scan_home(&root);
+        assert_eq!(candidate.drafts.len(), 8, "{:?}", candidate.drafts);
+        for (name, expected) in [
+            ("model-priority", "https://model.example/v1"),
+            ("provider-priority", "https://provider.example/v1"),
+            ("catalog-priority", "https://catalog.example/v1"),
+            ("provider-over-catalog-model", "https://provider.example/v1"),
+            ("inline-inherits-catalog", "https://inherited.example/v1"),
+            ("zai", "https://catalog-builtin.example/v1"),
+            ("openai", "https://catalog-model-builtin.example/v1"),
+            (
+                "catalog-model-over-provider",
+                "https://catalog-model-conflict.example/v1",
+            ),
+        ] {
+            let draft = candidate
+                .drafts
+                .iter()
+                .find(|draft| {
+                    draft.display_name.as_deref() == Some(format!("{name} (pi)").as_str())
+                })
+                .unwrap();
+            assert_eq!(draft.base_url, expected);
+        }
+        let default_draft = candidate
+            .drafts
+            .iter()
+            .find(|draft| draft.base_url == "https://catalog-model-conflict.example/v1")
+            .unwrap();
+        assert_eq!(default_draft.models[0].id, "default-model");
+        assert_eq!(
+            default_draft.models[0].default_effort.as_deref(),
+            Some("high")
+        );
+        assert!(candidate
+            .drafts
+            .iter()
+            .all(|draft| draft.base_url != "https://wrong.example/v1"));
+        assert!(candidate
+            .notes
+            .iter()
+            .any(|note| note.contains("missing") && note.contains("no endpoint")));
         fs::remove_dir_all(&root).ok();
     }
 
@@ -799,6 +1053,69 @@ mod tests {
             candidate.notes
         );
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn configured_model_keeps_its_own_endpoint_instead_of_the_first_models() {
+        let config = serde_json::json!({ "providers": {
+            "custom": {
+                "api": "openai-completion",
+                "apiKey": "custom-key",
+                "models": [
+                    { "id": "model-a", "baseUrl": "https://a.example/v1" },
+                    { "id": "model-b", "baseUrl": "https://b.example/v1" }
+                ]
+            }
+        } });
+        let (drafts, notes) = scan_pi_shape(
+            "pi",
+            &config,
+            &serde_json::Value::Null,
+            Some("custom/model-b"),
+            Some("high"),
+            KeyStyle::Pi,
+            &serde_json::Value::Null,
+        );
+        assert_eq!(drafts.len(), 2, "{drafts:?}");
+        assert_eq!(drafts[0].base_url, "https://a.example/v1");
+        assert_eq!(drafts[1].base_url, "https://b.example/v1");
+        assert_eq!(drafts[0].models[0].id, "model-a");
+        assert_eq!(drafts[1].models[0].id, "model-b");
+        assert_eq!(drafts[0].models[0].default_effort, None);
+        assert_eq!(drafts[1].models[0].default_effort.as_deref(), Some("high"));
+        assert!(drafts
+            .iter()
+            .all(|draft| draft.base_url != "https://api.openai.com/v1"));
+        assert!(!notes.iter().any(|note| note.contains("was not imported")));
+    }
+
+    #[test]
+    fn shared_endpoint_models_group_and_missing_endpoints_are_reported() {
+        let config = serde_json::json!({ "providers": {
+            "custom": {
+                "api": "openai",
+                "apiKey": "custom-key",
+                "models": [
+                    { "id": "model-a", "baseUrl": "https://a.example/v1" },
+                    { "id": "model-b", "baseUrl": "https://a.example/v1" },
+                    { "id": "model-c" }
+                ]
+            }
+        } });
+        let (drafts, notes) = scan_pi_shape(
+            "pi",
+            &config,
+            &serde_json::Value::Null,
+            None,
+            None,
+            KeyStyle::Pi,
+            &serde_json::Value::Null,
+        );
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].models.len(), 2);
+        assert!(notes
+            .iter()
+            .any(|note| { note.contains("model-c") && note.contains("no endpoint") }));
     }
 
     #[test]

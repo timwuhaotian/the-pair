@@ -288,6 +288,7 @@ pub fn scan() -> ImportCandidate {
             continue;
         };
         candidate.drafts.push(ProviderDraft {
+            models_configured: false,
             protocol: *protocol,
             base_url: (*base_url).to_string(),
             vendor: None,

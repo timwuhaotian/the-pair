@@ -138,6 +138,7 @@ pub fn scan_from(home: &Path) -> ImportCandidate {
             drafts.push((
                 name.clone(),
                 ProviderDraft {
+                    models_configured: false,
                     protocol,
                     base_url,
                     vendor: None,

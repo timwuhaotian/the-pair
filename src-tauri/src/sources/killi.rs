@@ -78,6 +78,7 @@ impl ProviderGroup {
             base_url,
             protocol,
             drafts: vec![ProviderDraft {
+                models_configured: false,
                 protocol,
                 base_url: resolved,
                 vendor: None,

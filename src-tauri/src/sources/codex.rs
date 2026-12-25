@@ -136,6 +136,7 @@ pub fn scan_from(root: &Path) -> ImportCandidate {
             drafts.push((
                 name.clone(),
                 ProviderDraft {
+                    models_configured: false,
                     protocol,
                     base_url,
                     vendor: None,
@@ -267,6 +268,7 @@ fn attach_cached_models(root: &Path, drafts: &mut Vec<(String, ProviderDraft)>) 
         drafts.push((
             "openai".into(),
             ProviderDraft {
+                models_configured: false,
                 protocol: Protocol::Responses,
                 base_url: "https://api.openai.com/v1".into(),
                 vendor: Some("openai".into()),
@@ -650,7 +652,8 @@ env_key = "THE_PAIR_TEST_CODEX_KEY"
               "default_reasoning_level": "medium",
               "supported_reasoning_levels": [{ "effort": "low" }, { "effort": "xhigh" }]
             }] }"#,
-        );
+        )
+        .unwrap();
         let _guard = crate::test_env::lock_env();
         let _env = crate::test_env::EnvGuard::set(&["THE_PAIR_TEST_CODEX_KEY"]);
         std::env::set_var("THE_PAIR_TEST_CODEX_KEY", "sk-openai");
@@ -698,6 +701,7 @@ base_url = "https://api.openai.com/v1"
         assert_eq!(catalog.base_url, "https://api.openai.com/v1");
 
         let login = ProviderDraft {
+            models_configured: false,
             protocol: Protocol::Responses,
             base_url: "https://api.openai.com/v1".into(),
             vendor: Some("openai".into()),

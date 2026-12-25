@@ -11,7 +11,7 @@ use super::types::{
     normalize_base_url, provider_id, Account, AccountKind, AccountStatus, HeaderPair, ModelRoute,
     ModelSource, Protocol, Provider, Secret,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// An account a scan wants to create or refresh.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +33,10 @@ pub struct ProviderDraft {
     pub vendor: Option<String>,
     pub display_name: Option<String>,
     pub accounts: Vec<AccountDraft>,
+    /// The source explicitly listed model selection, even when every entry was
+    /// disabled. Empty + configured means "none"; empty + unconfigured means
+    /// "use presets".
+    pub models_configured: bool,
     pub models: Vec<ModelRoute>,
 }
 
@@ -47,6 +51,7 @@ pub struct UpsertReport {
 /// Applies drafts to `providers` in place.
 pub fn upsert_drafts(providers: &mut Vec<Provider>, drafts: &[ProviderDraft]) -> UpsertReport {
     let mut report = UpsertReport::default();
+    let mut disabled_empty_in_batch = BTreeSet::new();
     // Apply credential-bearing drafts first, then catalog-only enrichment.
     // Wizard source order must not decide whether a cached catalog reaches the
     // provider that a login draft creates later in the same import.
@@ -70,11 +75,31 @@ pub fn upsert_drafts(providers: &mut Vec<Provider>, drafts: &[ProviderDraft]) ->
                     continue;
                 }
                 providers.push(new_provider(draft, &base_url, &id));
+                if draft.models_configured && draft.models.is_empty() {
+                    disabled_empty_in_batch.insert(id.clone());
+                }
                 report.providers_added += 1;
                 providers.len() - 1
             }
         };
         let provider = &mut providers[index];
+
+        // An explicitly empty selection creates no presets. A later source in
+        // the same batch that never configured models may initialize that new
+        // endpoint, but a rescan must not restore deliberately cleared rows.
+        if !draft.models_configured
+            && draft.models.is_empty()
+            && disabled_empty_in_batch.contains(&id)
+            && provider
+                .models
+                .iter()
+                .all(|model| model.source == ModelSource::Manual)
+        {
+            for preset in preset_models(provider.protocol, &provider.base_url) {
+                merge_model(&mut provider.models, &preset);
+            }
+            disabled_empty_in_batch.remove(&id);
+        }
 
         // Refresh existing preset rows only. A missing row may have been
         // disabled deliberately, so a preset update must not restore it.
@@ -166,7 +191,7 @@ fn new_provider(draft: &ProviderDraft, base_url: &str, id: &str) -> Provider {
     // seed only those rows (plus matching preset metadata); adding every preset
     // would resurrect models the source deliberately disabled. Empty drafts
     // still receive the full preset catalog.
-    let mut models = if draft.models.is_empty() {
+    let mut models = if draft.models.is_empty() && !draft.models_configured {
         preset_models(draft.protocol, base_url)
     } else {
         draft.models.clone()
@@ -366,6 +391,7 @@ pub fn upsert_manual(
         return Err(format!("`{}` does not name an endpoint", base_url.trim()));
     }
     let draft = ProviderDraft {
+        models_configured: false,
         protocol,
         base_url: base_url.to_string(),
         vendor: None,
@@ -404,6 +430,7 @@ mod tests {
 
     fn draft(protocol: Protocol, base_url: &str, source: &str, key: &str) -> ProviderDraft {
         ProviderDraft {
+            models_configured: false,
             protocol,
             base_url: base_url.to_string(),
             vendor: None,
@@ -448,6 +475,7 @@ mod tests {
     /// endpoint.
     fn oauth_draft(expires_at: u64) -> ProviderDraft {
         ProviderDraft {
+            models_configured: false,
             accounts: vec![AccountDraft {
                 kind: AccountKind::ChatGptOAuth,
                 label: "chatgpt".into(),
@@ -472,6 +500,152 @@ mod tests {
         secret: Secret,
     ) -> Result<(String, String), String> {
         upsert_manual(providers, protocol, base_url, "work", secret, vec![])
+    }
+
+    #[test]
+    fn explicit_empty_selection_preserves_existing_models() {
+        let mut providers = Vec::new();
+        let mut initial = draft(
+            Protocol::OpenAiChat,
+            "https://api.openai.com/v1",
+            "openai",
+            "sk-test",
+        );
+        initial
+            .models
+            .push(model("imported", ModelSource::Imported));
+        upsert_drafts(&mut providers, std::slice::from_ref(&initial));
+        providers[0]
+            .models
+            .push(model("manual", ModelSource::Manual));
+
+        let mut disabled = draft(
+            Protocol::OpenAiChat,
+            "https://api.openai.com/v1",
+            "openai",
+            "sk-test",
+        );
+        disabled.models_configured = true;
+        upsert_drafts(&mut providers, &[disabled]);
+
+        assert_eq!(providers[0].models.len(), 2);
+        assert!(providers[0]
+            .models
+            .iter()
+            .any(|model| model.id == "imported"));
+        assert!(providers[0].models.iter().any(|model| model.id == "manual"));
+    }
+
+    #[test]
+    fn disabled_and_unconfigured_sources_are_order_independent() {
+        fn run(disabled_first: bool) -> Vec<Provider> {
+            let mut providers = Vec::new();
+            let mut disabled = draft(
+                Protocol::OpenAiChat,
+                "https://api.openai.com/v1",
+                "opencode",
+                "opencode-key",
+            );
+            disabled.models_configured = true;
+            let unconfigured = draft(
+                Protocol::OpenAiChat,
+                "https://api.openai.com/v1",
+                "pi",
+                "pi-key",
+            );
+            let drafts = if disabled_first {
+                vec![disabled, unconfigured]
+            } else {
+                vec![unconfigured, disabled]
+            };
+            upsert_drafts(&mut providers, &drafts);
+            providers
+        }
+
+        let disabled_first = run(true);
+        let unconfigured_first = run(false);
+        assert_eq!(disabled_first.len(), 1);
+        assert_eq!(unconfigured_first.len(), 1);
+        assert_eq!(disabled_first[0].accounts.len(), 2);
+        assert_eq!(unconfigured_first[0].accounts.len(), 2);
+        let mut left: Vec<_> = disabled_first[0]
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect();
+        let mut right: Vec<_> = unconfigured_first[0]
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect();
+        left.sort_unstable();
+        right.sort_unstable();
+        assert_eq!(left, right);
+        assert!(left.iter().any(|id| *id == "gpt-5.1"));
+    }
+
+    #[test]
+    fn existing_imported_and_manual_models_survive_both_orders() {
+        fn run(disabled_first: bool) -> Vec<String> {
+            let mut providers = Vec::new();
+            upsert_manual(
+                &mut providers,
+                Protocol::OpenAiChat,
+                "https://api.openai.com/v1",
+                "manual",
+                Secret::ApiKey("manual-key".into()),
+                vec![
+                    model("manual-model", ModelSource::Manual),
+                    model("imported-model", ModelSource::Imported),
+                ],
+            )
+            .unwrap();
+            let mut disabled = draft(
+                Protocol::OpenAiChat,
+                "https://api.openai.com/v1",
+                "opencode",
+                "opencode-key",
+            );
+            disabled.models_configured = true;
+            let unconfigured = draft(
+                Protocol::OpenAiChat,
+                "https://api.openai.com/v1",
+                "pi",
+                "pi-key",
+            );
+            let drafts = if disabled_first {
+                vec![disabled, unconfigured]
+            } else {
+                vec![unconfigured, disabled]
+            };
+            upsert_drafts(&mut providers, &drafts);
+            let mut ids: Vec<_> = providers[0]
+                .models
+                .iter()
+                .map(|model| model.id.clone())
+                .collect();
+            ids.sort_unstable();
+            ids
+        }
+
+        assert_eq!(run(true), vec!["imported-model", "manual-model"]);
+        assert_eq!(run(false), vec!["imported-model", "manual-model"]);
+    }
+
+    #[test]
+    fn rescan_does_not_restore_deliberately_cleared_presets() {
+        let mut providers = Vec::new();
+        let unconfigured = draft(
+            Protocol::OpenAiChat,
+            "https://api.openai.com/v1",
+            "pi",
+            "pi-key",
+        );
+        upsert_drafts(&mut providers, std::slice::from_ref(&unconfigured));
+        assert!(!providers[0].models.is_empty());
+        providers[0].models.clear();
+        upsert_drafts(&mut providers, &[unconfigured]);
+        assert!(providers[0].models.is_empty());
     }
 
     #[test]
@@ -682,6 +856,7 @@ mod tests {
     fn catalog_only_drafts_never_create_orphan_providers() {
         let mut providers = Vec::new();
         let catalog = ProviderDraft {
+            models_configured: false,
             protocol: Protocol::Responses,
             base_url: "https://api.openai.com/v1".into(),
             vendor: Some("openai".into()),
@@ -759,6 +934,7 @@ mod tests {
         let account_id = providers[0].accounts[0].id.clone();
 
         let catalog = ProviderDraft {
+            models_configured: false,
             protocol: Protocol::Responses,
             base_url: "https://api.openai.com/v1".into(),
             vendor: Some("openai".into()),
@@ -827,6 +1003,7 @@ mod tests {
         upsert_drafts(
             &mut providers,
             &[ProviderDraft {
+                models_configured: false,
                 accounts: vec![AccountDraft {
                     kind: AccountKind::Env,
                     label: "env".into(),
@@ -895,6 +1072,7 @@ mod tests {
         let _guard = crate::test_env::lock_env();
         std::env::remove_var("THE_PAIR_FLIPPING_KEY");
         let draft_for = |kind: AccountKind, secret: Secret| ProviderDraft {
+            models_configured: false,
             accounts: vec![AccountDraft {
                 kind,
                 label: "ANTHROPIC_API_KEY".into(),

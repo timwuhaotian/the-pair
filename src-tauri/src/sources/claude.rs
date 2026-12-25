@@ -97,6 +97,7 @@ pub fn scan_from(root: &Path) -> ImportCandidate {
     }
 
     candidate.drafts.push(ProviderDraft {
+        models_configured: false,
         protocol: Protocol::Anthropic,
         base_url,
         vendor: None,

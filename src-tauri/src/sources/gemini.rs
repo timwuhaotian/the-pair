@@ -108,6 +108,7 @@ pub fn scan_from(root: &Path) -> ImportCandidate {
     }
 
     candidate.drafts.push(ProviderDraft {
+        models_configured: false,
         protocol: Protocol::OpenAiChat,
         base_url,
         vendor: None,

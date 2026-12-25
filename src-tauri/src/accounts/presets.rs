@@ -368,26 +368,6 @@ pub const PRESETS: &[Preset] = &[
                 input_per_million: None,
                 output_per_million: None,
             },
-            ModelSeed {
-                id: "mimo-v2.5-pro",
-                display_name: "MiMo-V2.5-Pro",
-                context_window: 1_048_576,
-                max_output: 131_072,
-                efforts: NO_EFFORTS,
-                default_effort: None,
-                input_per_million: None,
-                output_per_million: None,
-            },
-            ModelSeed {
-                id: "mimo-v2.5",
-                display_name: "MiMo-V2.5",
-                context_window: 1_048_576,
-                max_output: 131_072,
-                efforts: NO_EFFORTS,
-                default_effort: None,
-                input_per_million: None,
-                output_per_million: None,
-            },
         ],
     },
 ];
@@ -537,7 +517,7 @@ mod tests {
             "https://token-plan-cn.xiaomimimo.com/v1",
         );
         assert!(models.iter().any(|m| m.id == "mimo-v2.6-pro"));
-        assert!(models.iter().any(|m| m.id == "mimo-v2.5"));
+        assert!(models.iter().all(|m| !m.id.contains("mimo-v2.5")));
         assert!(models.iter().all(|m| m.price.is_none()));
     }
 

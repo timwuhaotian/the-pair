@@ -109,6 +109,7 @@ pub fn scan_from(root: &Path, xdg_data_home: Option<&std::ffi::OsStr>) -> Import
     }
 
     candidate.drafts.push(ProviderDraft {
+        models_configured: false,
         protocol: Protocol::OpenAiChat,
         base_url,
         vendor: Some("xiaomi".into()),

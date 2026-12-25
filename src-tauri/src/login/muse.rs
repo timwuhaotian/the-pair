@@ -74,6 +74,7 @@ mod tests {
         upsert_drafts(
             &mut providers,
             &[ProviderDraft {
+                models_configured: false,
                 protocol: outcome.protocol,
                 base_url: outcome.base_url.clone(),
                 vendor: outcome.vendor.clone(),

@@ -400,6 +400,7 @@ pub async fn accounts_launch_oauth(
             upsert_drafts(
                 &mut providers,
                 &[ProviderDraft {
+                    models_configured: false,
                     protocol: outcome.protocol,
                     base_url: outcome.base_url,
                     vendor: outcome.vendor,
@@ -757,6 +758,7 @@ mod tests {
             config_path: None,
             drafts: vec![
                 ProviderDraft {
+                    models_configured: false,
                     protocol: Protocol::Anthropic,
                     base_url: "https://API.anthropic.com/".into(),
                     vendor: None,
@@ -775,6 +777,7 @@ mod tests {
                     models: vec![],
                 },
                 ProviderDraft {
+                    models_configured: false,
                     protocol: Protocol::OpenAiChat,
                     base_url: "https://api.x.ai/v1".into(),
                     vendor: None,

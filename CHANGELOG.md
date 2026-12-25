@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.11] - 2026-12-25
+
+Fixes the remaining model-discovery and registry edge cases found after 3.0.10.
+
+### Fixed
+
+- **Pi endpoint selection follows the effective model configuration.** Explicit model endpoints win over explicit provider endpoints, same-id catalog model endpoints win over catalog provider and built-in defaults, and installs without `models.json` keep the same precedence. Unknown or endpointless providers never fall back to OpenAI.
+- **OpenCode distinguishes disabled models from missing configuration.** An explicitly empty selection stays empty through the registry, while absent or `null` model configuration keeps presets; mixed-source imports are order-independent and rescans do not restore deliberately cleared models.
+- **Registry refreshes preserve manual and other-source models.** Same-endpoint imports merge consistently in either order without deleting existing model choices.
+- **Retired MiMo V2.5 presets are removed.** Remaining test file writes handle failures explicitly.
+
 ## [3.0.10] - 2026-12-25
 
 Hardens model discovery and registry refreshes across Pi, OpenCode, Codex and MiMo.
